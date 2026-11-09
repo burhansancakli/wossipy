@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from wossipy import APIResponseError, WossiClient
+
+
+class WossiClientTests(unittest.TestCase):
+    def test_catalog_is_cached_and_can_be_refreshed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            client = WossiClient(cache_dir=directory)
+            first_response = {
+                "program": "test",
+                "result": {"nodeTypes": {"10": {"name": "am_place"}}},
+            }
+            refreshed_response = {"program": "test", "result": {"nodeTypes": {}}}
+
+            with patch.object(
+                client, "_get_json", return_value=first_response
+            ) as get_json:
+                self.assertEqual(client.get_catalog(), first_response)
+                get_json.assert_called_once_with("/catalog")
+
+            with patch.object(client, "_get_json", side_effect=AssertionError):
+                self.assertEqual(client.get_catalog(), first_response)
+
+            with patch.object(client, "_get_json", return_value=refreshed_response):
+                self.assertEqual(
+                    client.get_catalog(force_refresh=True), refreshed_response
+                )
+            cache_text = (Path(directory) / "catalog.json").read_text()
+            self.assertEqual(json.loads(cache_text), refreshed_response)
+            self.assertIn('\n  "program"', cache_text)
+
+    def test_invalid_cached_catalog_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = Path(directory) / "catalog.json"
+            cache_path.write_text("{", encoding="utf-8")
+            client = WossiClient(cache_dir=directory)
+
+            with self.assertRaises(APIResponseError):
+                client.get_catalog()
+
+    def test_default_catalog_cache_is_inside_current_project_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("wossipy.client.Path.cwd", return_value=Path(directory)):
+                client = WossiClient()
+
+        self.assertEqual(
+            client._catalog_cache_path,
+            Path(directory) / ".cache" / "wossipy" / "catalog.json",
+        )
+
+    def test_get_nodes_converts_api_result_to_python_list(self) -> None:
+        response = {
+            "result": [
+                {"id": 120000001, "attributes": {"title": "Volks- und Kinderlieder"}}
+            ]
+        }
+        client = WossiClient()
+
+        with patch.object(client, "_get_json", return_value=response) as get_json:
+            nodes = client.get_nodes("am_literature")
+
+        self.assertEqual(nodes, response["result"])
+        get_json.assert_called_once_with("/nodes/am_literature")
+
+    def test_get_node_returns_node_result(self) -> None:
+        node = {"id": 120000001, "attributes": {"title": "Volks- und Kinderlieder"}}
+        client = WossiClient()
+
+        with patch.object(
+            client, "_get_json", return_value={"result": node}
+        ) as get_json:
+            self.assertEqual(client.get_node(120000001), node)
+
+        get_json.assert_called_once_with("/node/120000001")
+
+    def test_get_node_by_signature_returns_matching_node(self) -> None:
+        node = {
+            "id": 130000034,
+            "signature": "XMD-M045-000-000-034",
+            "attributes": {"abbrev": "Adler"},
+        }
+        client = WossiClient()
+
+        with patch.object(
+            client, "_get_json", return_value={"result": node}
+        ) as get_json:
+            result = client.get_node_by_signature("XMD-M045-000-000-034")
+
+        self.assertEqual(result, node)
+        get_json.assert_called_once_with("/nodebysig/XMD-M045-000-000-034")
+
+    def test_get_incident_subgraph_collects_connected_nodes_and_edges(self) -> None:
+        pivot = {"id": 120000001, "attributes": {"title": "Literature"}}
+        related = {"id": 130000034, "attributes": {"name": "Abbreviation"}}
+        edge = {
+            "id": 404994,
+            "links": {
+                "0": {"node": {"id": 120000001}},
+                "1": {"node": {"id": 130000034}},
+            },
+        }
+        client = WossiClient()
+
+        with patch.object(
+            client,
+            "_get_json",
+            side_effect=[
+                {"result": pivot},
+                {"result": [edge]},
+                {"result": related},
+            ],
+        ) as get_json:
+            graph = client.get_incident_subgraph(120000001, ["lit_abbrev"])
+
+        self.assertEqual(graph.nodes, (pivot, related))
+        self.assertEqual(graph.edges, (edge,))
+        self.assertEqual(
+            graph.metadata, {"edgeTypes": ["lit_abbrev"], "max_depth": 1}
+        )
+        self.assertEqual(
+            [call.args[0] for call in get_json.call_args_list],
+            ["/node/120000001", "/edges/lit_abbrev", "/node/130000034"],
+        )
+
+    def test_get_incident_subgraph_expands_to_requested_max_depth(self) -> None:
+        pivot = {"id": 1, "attributes": {"name": "A"}}
+        node_b = {"id": 2, "attributes": {"name": "B"}}
+        node_c = {"id": 3, "attributes": {"name": "C"}}
+        edge_ab = {
+            "id": 10,
+            "links": {"0": {"node": {"id": 1}}, "1": {"node": {"id": 2}}},
+        }
+        edge_bc = {
+            "id": 11,
+            "links": {"0": {"node": {"id": 2}}, "1": {"node": {"id": 3}}},
+        }
+        client = WossiClient()
+
+        with patch.object(
+            client,
+            "_get_json",
+            side_effect=[
+                {"result": pivot},
+                {"result": [edge_ab, edge_bc]},
+                {"result": node_b},
+                {"result": node_c},
+            ],
+        ):
+            graph = client.get_incident_subgraph(1, ["relation"], max_depth=2)
+
+        self.assertEqual([node["id"] for node in graph.nodes], [1, 2, 3])
+        self.assertEqual([edge["id"] for edge in graph.edges], [10, 11])
+        self.assertEqual(graph.metadata["max_depth"], 2)
+
+    def test_get_incident_subgraph_rejects_non_positive_max_depth(self) -> None:
+        client = WossiClient()
+        for max_depth in (0, -1, True):
+            with self.subTest(max_depth=max_depth):
+                with self.assertRaises(ValueError):
+                    client.get_incident_subgraph(
+                        1, ["relation"], max_depth=max_depth
+                    )
+
+    def test_subgraph_converts_to_networkx_multigraph(self) -> None:
+        subgraph = WossiClient._parse_subgraph(
+            {
+                "result": {
+                    "nodes": [
+                        {
+                            "id": 1,
+                            "attributes": {"name": "Place"},
+                        },
+                        {
+                            "id": 2,
+                            "attributes": {"title": "Source"},
+                        },
+                        {
+                            "id": 3,
+                            "attributes": {"abbrev": "Person"},
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": 10,
+                            "type": {"70": "narrated"},
+                            "links": {
+                                "0": {"node": {"id": 1}},
+                                "1": {"node": {"id": 2}},
+                                "2": {"node": {"id": 3}},
+                            },
+                        }
+                    ],
+                }
+            },
+            pivot_id=1,
+            path="narrated",
+        )
+
+        graph = subgraph.to_networkx()
+        relationship_nodes = [
+            node
+            for node, data in graph.nodes(data=True)
+            if data.get("is_relationship")
+        ]
+        self.assertEqual(graph.nodes[1]["label"], "Place")
+        self.assertEqual(len(relationship_nodes), 1)
+        self.assertEqual(graph.number_of_edges(), 3)
+
+    def test_graph_response_becomes_subgraph(self) -> None:
+        response = {
+            "program": "test",
+            "result": {
+                "nodes": [{"id": 7, "attributes": {"name": "Beispiel"}}],
+                "edges": {"42": {"id": 42, "type": "relation"}},
+                "statistics": {"nodes": 1, "edges": 1},
+            },
+        }
+        client = WossiClient()
+
+        with patch.object(client, "_get_json", return_value=response) as get_json:
+            graph = client.get_subgraph(7, "edge/type")
+
+        self.assertEqual(graph.pivot_id, 7)
+        self.assertEqual(graph.path, "edge/type")
+        self.assertEqual(
+            graph.nodes, ({"id": 7, "attributes": {"name": "Beispiel"}},)
+        )
+        self.assertEqual(graph.edges, ({"id": 42, "type": "relation"},))
+        self.assertEqual(graph.metadata, {"statistics": {"nodes": 1, "edges": 1}})
+        get_json.assert_called_once_with(
+            "/graph/7/edge/type",
+            params={
+                "nodeAttrs": True,
+                "edgeAttrs": True,
+                "linkAttrs": True,
+                "graphStats": False,
+                "fullEdges": True,
+            },
+        )
+
+    def test_malformed_graph_response_is_reported(self) -> None:
+        client = WossiClient()
+        with patch.object(
+            client, "_get_json", return_value={"result": {"nodes": []}}
+        ):
+            with self.assertRaises(APIResponseError):
+                client.get_subgraph(1, "path")
+
+    def test_invalid_pivot_and_empty_path_are_rejected(self) -> None:
+        client = WossiClient()
+        with self.assertRaises(ValueError):
+            client.get_subgraph(True, "path")
+        with self.assertRaises(ValueError):
+            client.get_subgraph(1, " ")
+
+
+if __name__ == "__main__":
+    unittest.main()
