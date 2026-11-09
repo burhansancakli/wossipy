@@ -2,17 +2,27 @@ import json
 
 from wossipy import WossiClient
 
-
+# Single node fetch Beispiel
 signature = "XMD-M045-000-000-034"
 node = WossiClient().get_node_by_signature(signature)
 print(json.dumps(node, ensure_ascii=False, indent=4))
 
+#{
+#    "id": 130000034,
+#    "signature": "XMD-M045-000-000-034",
+#    "type": {
+#        "13": "am_litabbrev"
+#    },
+#    "attributes": {
+#        "abbrev": "Adler"
+#    }
+#}
+
+# Teilgraph fetch Beispiel
 subgraph = WossiClient().get_incident_subgraph(
     120000001,
-    ["ref_undir", "ref_dir", "lit_abbrev", "abbrev_lit"],
     max_depth=2,
 )
-
 
 data = {
     "pivot_id": subgraph.pivot_id,

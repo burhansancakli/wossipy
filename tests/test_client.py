@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,6 +56,56 @@ class WossiClientTests(unittest.TestCase):
             Path(directory) / ".cache" / "wossipy" / "catalog.json",
         )
 
+    def test_edge_collection_is_cached_and_can_be_refreshed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            client = WossiClient(cache_dir=directory)
+            first_edges = [{"id": 1, "type": {"7": "ref_undir"}}]
+            refreshed_edges = [{"id": 2, "type": {"7": "ref_undir"}}]
+
+            with patch.object(
+                client, "_get_json", return_value={"result": first_edges}
+            ) as get_json:
+                self.assertEqual(
+                    client._get_edge_records("ref_undir"), tuple(first_edges)
+                )
+                get_json.assert_called_once_with("/edges/ref_undir")
+
+            cache_path = Path(directory) / "edges" / "ref_undir.json"
+            self.assertEqual(json.loads(cache_path.read_text()), first_edges)
+
+            with patch.object(client, "_get_json", side_effect=AssertionError):
+                self.assertEqual(
+                    client._get_edge_records("ref_undir"), tuple(first_edges)
+                )
+
+            with patch.object(
+                client, "_get_json", return_value={"result": refreshed_edges}
+            ) as get_json:
+                self.assertEqual(
+                    client._get_edge_records("ref_undir", force_refresh=True),
+                    tuple(refreshed_edges),
+                )
+                get_json.assert_called_once_with("/edges/ref_undir")
+
+    def test_expired_edge_cache_is_refetched(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            client = WossiClient(cache_dir=directory, edge_cache_ttl=1)
+            cache_path = Path(directory) / "edges" / "ref_undir.json"
+            cache_path.parent.mkdir(parents=True)
+            cache_path.write_text('[{"id": 1}]', encoding="utf-8")
+            old_time = 1
+            os.utime(cache_path, (old_time, old_time))
+            fresh_edges = [{"id": 2}]
+
+            with patch.object(
+                client, "_get_json", return_value={"result": fresh_edges}
+            ) as get_json:
+                self.assertEqual(
+                    client._get_edge_records("ref_undir"), tuple(fresh_edges)
+                )
+
+            get_json.assert_called_once_with("/edges/ref_undir")
+
     def test_get_nodes_converts_api_result_to_python_list(self) -> None:
         response = {
             "result": [
@@ -106,18 +157,18 @@ class WossiClientTests(unittest.TestCase):
                 "1": {"node": {"id": 130000034}},
             },
         }
-        client = WossiClient()
-
-        with patch.object(
-            client,
-            "_get_json",
-            side_effect=[
-                {"result": pivot},
-                {"result": [edge]},
-                {"result": related},
-            ],
-        ) as get_json:
-            graph = client.get_incident_subgraph(120000001, ["lit_abbrev"])
+        with tempfile.TemporaryDirectory() as directory:
+            client = WossiClient(cache_dir=directory)
+            with patch.object(
+                client,
+                "_get_json",
+                side_effect=[
+                    {"result": pivot},
+                    {"result": [edge]},
+                    {"result": related},
+                ],
+            ) as get_json:
+                graph = client.get_incident_subgraph(120000001, ["lit_abbrev"])
 
         self.assertEqual(graph.nodes, (pivot, related))
         self.assertEqual(graph.edges, (edge,))
@@ -141,23 +192,57 @@ class WossiClientTests(unittest.TestCase):
             "id": 11,
             "links": {"0": {"node": {"id": 2}}, "1": {"node": {"id": 3}}},
         }
-        client = WossiClient()
-
-        with patch.object(
-            client,
-            "_get_json",
-            side_effect=[
-                {"result": pivot},
-                {"result": [edge_ab, edge_bc]},
-                {"result": node_b},
-                {"result": node_c},
-            ],
-        ):
-            graph = client.get_incident_subgraph(1, ["relation"], max_depth=2)
+        with tempfile.TemporaryDirectory() as directory:
+            client = WossiClient(cache_dir=directory)
+            with patch.object(
+                client,
+                "_get_json",
+                side_effect=[
+                    {"result": pivot},
+                    {"result": [edge_ab, edge_bc]},
+                    {"result": node_b},
+                    {"result": node_c},
+                ],
+            ):
+                graph = client.get_incident_subgraph(
+                    1, ["relation"], max_depth=2
+                )
 
         self.assertEqual([node["id"] for node in graph.nodes], [1, 2, 3])
         self.assertEqual([edge["id"] for edge in graph.edges], [10, 11])
         self.assertEqual(graph.metadata["max_depth"], 2)
+
+    def test_get_incident_subgraph_uses_api_wildcard_when_edge_types_omitted(
+        self,
+    ) -> None:
+        response = {
+            "result": {
+                "nodes": {
+                    "120000001": {
+                        "signature": "XMD-M040-000-000-001",
+                        "attributes": {"title": "Volks- und Kinderlieder"},
+                    }
+                },
+                "edges": {},
+            }
+        }
+        client = WossiClient()
+
+        with patch.object(client, "_get_json", return_value=response) as get_json:
+            graph = client.get_incident_subgraph(120000001, max_depth=2)
+
+        self.assertEqual(graph.path, "<edge>node<edge>node")
+        self.assertEqual(graph.metadata, {"edgeTypes": None, "max_depth": 2})
+        get_json.assert_called_once_with(
+            "/graph/120000001/%3Cedge%3Enode%3Cedge%3Enode",
+            params={
+                "nodeAttrs": True,
+                "edgeAttrs": True,
+                "linkAttrs": True,
+                "graphStats": False,
+                "fullEdges": True,
+            },
+        )
 
     def test_get_incident_subgraph_rejects_non_positive_max_depth(self) -> None:
         client = WossiClient()
@@ -244,6 +329,41 @@ class WossiClientTests(unittest.TestCase):
                 "fullEdges": True,
             },
         )
+
+    def test_graph_endpoint_map_response_preserves_ids_for_networkx(self) -> None:
+        response = {
+            "result": {
+                "nodes": {
+                    "120000001": {
+                        "signature": "XMD-M040-000-000-001",
+                        "attributes": {"title": "Volks- und Kinderlieder"},
+                    },
+                    "130000034": {
+                        "signature": "XMD-M045-000-000-034",
+                        "attributes": {"abbrev": "Adler"},
+                    },
+                },
+                "edges": {
+                    "404994": {
+                        "type": {"47": "lit_abbrev"},
+                        "links": {
+                            "0": {"role": {"47.0": "literature"}, "node": 120000001},
+                            "1": {"role": {"47.1": "abbrev"}, "node": 130000034},
+                        },
+                    }
+                },
+            }
+        }
+
+        subgraph = WossiClient._parse_subgraph(
+            response, pivot_id=120000001, path="<edge>node"
+        )
+        graph = subgraph.to_networkx()
+
+        self.assertEqual([node["id"] for node in subgraph.nodes], [120000001, 130000034])
+        self.assertEqual(subgraph.edges[0]["id"], 404994)
+        self.assertEqual(graph.number_of_nodes(), 2)
+        self.assertEqual(graph.number_of_edges(), 1)
 
     def test_malformed_graph_response_is_reported(self) -> None:
         client = WossiClient()

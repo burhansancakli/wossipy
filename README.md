@@ -55,38 +55,37 @@ Show one record by PowerGraph ID:
 python main.py node 120000001
 ```
 
-Get a one-step subgraph around that literature node through its
-`lit_abbrev` edges:
+Get a subgraph around the literature node, following all edge types:
 
 ```sh
-python main.py neighborhood 120000001 --edge-type lit_abbrev
+python main.py neighborhood 120000001 --max-depth 1
 ```
 
-Follow two relationship steps from that node:
+Follow two relationship steps across all edge types:
 
 ```sh
-python main.py neighborhood 120000001 --edge-type lit_abbrev --max-depth 2
+python main.py neighborhood 120000001 --max-depth 2
 ```
 
 `--max-depth 1` (the default) returns edges directly touching the pivot.
-Level 2 also follows the selected edge types once from newly reached nodes;
-level 3 follows one more step, and so on. Additional edge types can be included
-by repeating `--edge-type`. The command fetches each selected edge-type
-collection from the API, keeps only edges reached within the requested number
-of steps, and fetches the connected nodes. This is a local traversal, not the
-API's undocumented `/graph/{pnid}/{path}` path expression.
+Level 2 follows all edge types once more from newly reached nodes; level 3
+follows another step. When `edge_types` is omitted, WossiPy asks the API's
+`/graph/{pnid}/{path}` endpoint directly, using `<edge>node` once per depth.
+This avoids downloading each entire edge-type collection. To restrict
+traversal to selected types instead, pass an explicit list of edge types;
+those edge collections are cached at `.cache/wossipy/edges/` for 24 hours by
+default, and `force_refresh=True` fetches them again.
 
 ### Draw a subgraph with NetworkX
 
-NetworkX and Matplotlib are installed with wossipy. The graph conversion and
-drawing methods are part of wossipy's `Subgraph`:
+NetworkX and Matplotlib are installed with WossiPy. The graph conversion and
+drawing methods are part of WossiPy's `Subgraph`:
 
 ```python
 from wossipy import WossiClient
 
 subgraph = WossiClient().get_incident_subgraph(
     120000001,
-    ["lit_abbrev", "abbrev_lit"],
     max_depth=2,
 )
 
