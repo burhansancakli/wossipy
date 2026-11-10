@@ -21,7 +21,7 @@ print(json.dumps(node, ensure_ascii=False, indent=4))
 # Teilgraph fetch Beispiel
 subgraph = WossiClient().get_incident_subgraph(
     120000001,
-    max_depth=2,
+    max_depth=3,
 )
 
 data = {
@@ -35,5 +35,8 @@ data = {
 pretty_json = json.dumps(data, ensure_ascii=False, indent=4)
 print(pretty_json)
 
-graph = subgraph.draw(output_path="teilgraph.png", show=True)
-print(graph.number_of_nodes(), graph.number_of_edges())
+html_path = subgraph.to_html("wossidia.html")
+print(
+    f"Saved interactive graph to {html_path} "
+    f"({len(subgraph.nodes)} nodes, {len(subgraph.edges)} relationships)"
+)

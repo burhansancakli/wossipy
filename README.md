@@ -7,9 +7,9 @@ does not connect to a database. The first milestone provides:
 - Persistent catalog caching, with explicit refresh.
 - Conversion of API JSON responses into native Python dictionaries and lists.
 - A `Subgraph` object exposing the API's nodes and edges.
-- NetworkX conversion and graph drawing.
+- NetworkX conversion and interactive HTML graph export.
 
-Install wossipy and its graph dependencies in the active environment:
+Install WossiPy in the active environment:
 
 ```sh
 python -m pip install -e .
@@ -71,15 +71,20 @@ python main.py neighborhood 120000001 --max-depth 2
 Level 2 follows all edge types once more from newly reached nodes; level 3
 follows another step. When `edge_types` is omitted, WossiPy asks the API's
 `/graph/{pnid}/{path}` endpoint directly, using `<edge>node` once per depth.
-This avoids downloading each entire edge-type collection. To restrict
-traversal to selected types instead, pass an explicit list of edge types;
-those edge collections are cached at `.cache/wossipy/edges/` for 24 hours by
-default, and `force_refresh=True` fetches them again.
+To restrict traversal to selected types, pass an explicit list of edge types;
+WossiPy still uses the graph endpoint and filters the returned graph locally.
+Edge collections are not downloaded or cached. Only the catalog is cached.
 
-### Draw a subgraph with NetworkX
+### Create an interactive HTML graph
 
-NetworkX and Matplotlib are installed with WossiPy. The graph conversion and
-drawing methods are part of WossiPy's `Subgraph`:
+Export a live subgraph to a static HTML file with the command-line helper:
+
+```sh
+python show_subgraph.py 120000001 --max-depth 2 --output wossidia.html
+```
+
+Use `--edge-type` more than once to include only selected edge types. You can
+also export from Python:
 
 ```python
 from wossipy import WossiClient
@@ -89,15 +94,17 @@ subgraph = WossiClient().get_incident_subgraph(
     max_depth=2,
 )
 
-network = subgraph.to_networkx()
-subgraph.draw(output_path="teilgraph.png", show=True)
-print(network.number_of_nodes(), network.number_of_edges())
+html_path = subgraph.to_html("wossidia.html")
+print(f"Open {html_path} in your browser")
 ```
 
-`to_networkx()` returns a NetworkX multigraph without drawing it. `draw()`
-renders the graph, optionally saves an image, and returns the same graph.
-Relationships with more than two endpoints are represented with an
-intermediate relationship node.
+Open the generated file in a browser. The graph data and explorer are embedded
+in the HTML; the page loads D3 from a CDN, so the browser needs an internet
+connection. Node and edge types are filterable, and multi-endpoint
+relationships with exactly two participants render as direct lines; clicking
+one shows its type and roles. Relationships with more participants use a
+junction node to avoid implying pairwise connections. `to_networkx()` remains
+available for Python graph analysis.
 
 Look up a node by its numeric PowerGraph ID instead:
 

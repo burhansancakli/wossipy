@@ -1,4 +1,4 @@
-"""Fetch a WossiDiA subgraph and draw it with NetworkX."""
+"""Fetch a WossiDiA subgraph and export an interactive HTML explorer."""
 
 from __future__ import annotations
 
@@ -9,18 +9,17 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from wossipy import WossiClient, WossiDiAError
+from wossipy import WossiClient
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Fetch and draw a WossiDiA subgraph with NetworkX."
+        description="Fetch a WossiDiA subgraph and export a static HTML explorer."
     )
     parser.add_argument("pivot_id", type=int, help="PowerGraph ID of the start node")
     parser.add_argument(
         "--edge-type",
         action="append",
-        required=True,
         help="edge type to follow; repeat to include more than one type",
     )
     parser.add_argument(
@@ -32,8 +31,8 @@ def main() -> int:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("teilgraph.png"),
-        help="output image path (default: teilgraph.png)",
+        default=Path("wossidia.html"),
+        help="output HTML path (default: wossidia.html)",
     )
     args = parser.parse_args()
 
@@ -46,14 +45,14 @@ def main() -> int:
             args.edge_type,
             max_depth=args.max_depth,
         )
-        graph = subgraph.draw(output_path=args.output)
-    except (WossiDiAError, ValueError) as exc:
+        subgraph.to_html(args.output)
+    except (RuntimeError, ValueError) as exc:
         print(f"wossipy error: {exc}", file=sys.stderr)
         return 1
 
     print(
-        f"Saved {args.output}: {graph.number_of_nodes()} nodes, "
-        f"{graph.number_of_edges()} edges"
+        f"Saved {args.output}: {len(subgraph.nodes)} nodes, "
+        f"{len(subgraph.edges)} relationships"
     )
     return 0
 
