@@ -35,6 +35,7 @@ class Subgraph:
                 attributes.get("name")
                 or attributes.get("title")
                 or attributes.get("abbrev")
+                or attributes.get("word")
                 or node.get("signature")
                 or str(node_id)
             )

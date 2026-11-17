@@ -24,7 +24,7 @@ def _type_name(value: Any, default: str) -> str:
 def _node_label(node: dict[str, Any], node_id: int) -> str:
     attributes = node.get("attributes")
     if isinstance(attributes, dict):
-        for key in ("title", "name", "abbrev"):
+        for key in ("name", "title", "abbrev", "word"):
             value = attributes.get(key)
             if value:
                 return str(value)

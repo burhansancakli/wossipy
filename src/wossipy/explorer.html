@@ -82,6 +82,8 @@
   .node circle{stroke:var(--ink);stroke-width:1.2px;cursor:pointer;}
   .node.cross circle{stroke:var(--gold);stroke-width:2px;stroke-dasharray:2,1.5;}
   .node.unclustered circle{fill:#3a4050 !important;stroke:#565f74;stroke-dasharray:1.5,1.5;}
+  .node.selected circle{stroke:var(--gold);stroke-width:3px;filter:brightness(1.7);}
+  .node.selected text{fill:var(--gold);font-size:12px;font-weight:700;}
   .node text{fill:var(--parchment-dim);font-size:10px;pointer-events:none;
     paint-order:stroke;stroke:var(--ink);stroke-width:3px;}
   .node.faded{opacity:.07;}
@@ -379,7 +381,8 @@ function renderGraph(){
   nodeLayer.selectAll("g.node").data(state.nodes, d => d.id).join(enter => {
     const gEnter = enter.append("g")
       .attr("class", d => "node" + (d.cross_region ? " cross" : "") +
-        ((communityOf(d) === null || communityOf(d) === undefined) ? " unclustered" : ""))
+        ((communityOf(d) === null || communityOf(d) === undefined) ? " unclustered" : "") +
+        (state.selected?.id === d.id ? " selected" : ""))
       .attr("transform", d => `translate(${d.x},${d.y})`);
     gEnter.append("circle")
       .attr("r", d => radiusFor(d))
@@ -393,12 +396,13 @@ function renderGraph(){
     gEnter.append("text")
       .attr("dy", d => -(radiusFor(d) + 4))
       .attr("text-anchor", "middle")
-      .text(d => d.degree > maxDeg * 0.32 ? d.label : "");
+      .text(d => d.degree > maxDeg * 0.32 || state.selected?.id === d.id ? d.label : "");
     gEnter.call(dragBehavior());
     return gEnter;
   });
 
-  applyFade();
+  if (state.selected) selectNode(state.selected);
+  else applyFade();
 
   function dragBehavior(){
     return d3.drag()
@@ -443,6 +447,8 @@ function selectNode(d){
     if (l.target.id === d.id) neighborIds.add(l.source.id);
   });
   nodeLayer.selectAll("g.node").classed("faded", n => !neighborIds.has(n.id));
+  nodeLayer.selectAll("g.node").classed("selected", n => n.id === d.id)
+    .select("text").text(n => n.label);
   linkLayer.selectAll("line").classed("faded", l => !(neighborIds.has(l.source.id) && neighborIds.has(l.target.id)));
   renderDetail(d, neighborIds.size - 1);
 }
@@ -450,6 +456,8 @@ function selectNode(d){
 function resetHighlight(){
   state.selected = null;
   applyFade();
+  nodeLayer.selectAll("g.node").classed("selected", false)
+    .select("text").text(n => n.degree > (d3.max(state.nodes, node => node.degree) || 1) * 0.32 ? n.label : "");
   document.getElementById("detail").innerHTML =
     '<div id="detail-empty">Click or search a keyword for details.</div>';
 }
@@ -530,6 +538,7 @@ document.getElementById("search").addEventListener("input", (ev) => {
   if (!q){ resetHighlight(); return; }
   const match = state.nodes.find(n => n.label.toLowerCase().includes(q));
   if (match) selectNode(match);
+  else resetHighlight();
 });
 
 document.getElementById("algo-select").addEventListener("change", (ev) => {

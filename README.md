@@ -134,3 +134,14 @@ Run the test suite with:
 ```sh
 python -m unittest discover -s tests
 ```
+
+
+# Beispiel
+python show_subgraph.py 120000001 \                                                              
+  --max-depth 3 \
+  --output wossidia.html \
+  --edge-type ref_undir \
+  --edge-type abbrev_lit \
+  --edge-type ref_dir \
+  --edge-type lit_abbrev
+
