@@ -45,3 +45,5 @@ print(
 #180002777
 #120000001
 #270002877
+#180002777 # adler am_word, degree 1 empfohlen
+#752665264

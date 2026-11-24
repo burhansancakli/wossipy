@@ -71,15 +71,7 @@ class Subgraph:
                 else "edge"
             )
             edge_id = edge.get("id", index)
-            if len(node_ids) == 2:
-                graph.add_edge(
-                    node_ids[0],
-                    node_ids[1],
-                    key=str(edge_id),
-                    edge_type=edge_type,
-                    data=edge,
-                )
-            elif len(node_ids) > 2:
+            if len(node_ids) >= 2:
                 relation_node = ("wossidia-edge", edge_id)
                 graph.add_node(
                     relation_node,

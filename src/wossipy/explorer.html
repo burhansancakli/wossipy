@@ -69,6 +69,11 @@
   #detail .kw{font-size:16px;color:var(--gold);font-weight:700;margin-bottom:6px;}
   #detail .row{margin:6px 0;}
   #detail .row b{color:var(--parchment);}
+  #detail details{border:1px solid var(--line);border-radius:4px;padding:5px 8px;margin:6px 0;}
+  #detail summary{color:var(--parchment);cursor:pointer;}
+  #detail .relationship-list{margin-top:8px;}
+  #detail .relationship-entry{margin:6px 0 0 10px;}
+  #detail .relationship-content{padding:3px 0 0 10px;}
   #detail .region-pill{display:inline-block;background:var(--panel);border:1px solid var(--line);
     border-radius:10px;padding:1px 8px;margin:2px 3px 0 0;font-size:11px;color:var(--text-soft);}
   #detail .region-pill.cross{border-color:var(--rust);color:var(--rust);}
@@ -79,16 +84,17 @@
   #canvas-wrap.panning{cursor:grabbing;}
   svg{width:100%;height:100%;display:block;}
   .link{stroke:#4a5266;stroke-opacity:.62;}
-  .node circle{stroke:var(--ink);stroke-width:1.2px;cursor:pointer;}
-  .node.cross circle{stroke:var(--gold);stroke-width:2px;stroke-dasharray:2,1.5;}
-  .node.unclustered circle{fill:#3a4050 !important;stroke:#565f74;stroke-dasharray:1.5,1.5;}
-  .node.selected circle{stroke:var(--gold);stroke-width:3px;filter:brightness(1.7);}
+  .node circle,.node path{stroke:var(--ink);stroke-width:1.2px;cursor:pointer;}
+  .node.cross circle,.node.cross path{stroke:var(--gold);stroke-width:2px;stroke-dasharray:2,1.5;}
+  .node.unclustered circle,.node.unclustered path{fill:#3a4050 !important;stroke:#565f74;stroke-dasharray:1.5,1.5;}
+  .node.selected circle,.node.selected path{stroke:var(--gold);stroke-width:3px;filter:brightness(1.7);}
   .node.selected text{fill:var(--gold);font-size:12px;font-weight:700;}
   .node text{fill:var(--parchment-dim);font-size:10px;pointer-events:none;
     paint-order:stroke;stroke:var(--ink);stroke-width:3px;}
   .node.faded{opacity:.07;}
   .link.faded{opacity:.025;}
-  .node:hover circle{filter:brightness(1.25);}
+  .node.filtered,.link.filtered{opacity:0!important;pointer-events:none;}
+  .node:hover circle,.node:hover path{filter:brightness(1.25);}
 
   #tooltip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--gold);
     padding:7px 11px;border-radius:5px;font-size:12px;color:var(--parchment);display:none;
@@ -116,6 +122,14 @@
         <option value="girvan_newman">Girvan-Newman</option>
       </select>
     </div>
+    <div class="select-group" id="hyperedge-filter-group" hidden>
+      <label for="hyperedge-filter">Hyperedges</label>
+      <select id="hyperedge-filter">
+        <option value="all">All</option>
+        <option value="only">Only hyperedges</option>
+        <option value="hide">Hide hyperedges</option>
+      </select>
+    </div>
     <div class="stats">
       <div class="stat"><b id="stat-q">-</b><span>Modularity Q</span></div>
       <div class="stat"><b id="stat-comm">-</b><span>Communities</span></div>
@@ -137,7 +151,7 @@
   </div>
 
   <aside class="right">
-    <h2 class="side-title">Node detail</h2>
+    <h2 class="side-title" id="detail-title">Node detail</h2>
     <div id="detail"><div id="detail-empty">Click or search a keyword for details.</div></div>
     <h2 class="side-title" id="top-list-title" style="margin-top:22px">Top keywords overall</h2>
     <ol id="top-keywords"></ol>
@@ -149,6 +163,7 @@ const ALL_DATA = __DATA__;
 if (Object.values(ALL_DATA).some(d => d.mode === "wossidia")) {
   document.getElementById("app").classList.add("wossidia");
   document.getElementById("algo-group").hidden = true;
+  document.getElementById("hyperedge-filter-group").hidden = false;
   document.getElementById("stat-q").parentElement.hidden = true;
   document.getElementById("stat-comm").parentElement.querySelector("span").textContent = "Types";
   document.getElementById("groups-title").textContent = "Node and edge types";
@@ -159,17 +174,65 @@ if (Object.values(ALL_DATA).some(d => d.mode === "wossidia")) {
 const PALETTE = ["#c9a24b","#8a9a5b","#b3563b","#5c7a9e","#a0678c","#6ba3a0",
                  "#c98a4b","#7d7db0","#9a5b5b","#5b9a7d","#b0a06b","#6b8ac9",
                  "#9a7db0","#7db09a","#c9705b","#8ab06b","#d4b25e","#7396b5"];
+const PREFIX_DESCRIPTIONS = {
+  ZAW: "Zettelarchiv Wossidlos",
+  ZTW: "Zetteltranskriptionen Wossidlos",
+  BKW: "Beiträgerkorrespondenz Wossidlos",
+  MWW: "Mecklenburgisches Wörterbuch Wossidlos",
+  MWT: "Mecklenburgisches Wörterbuch Teucherts",
+  FNA: "Mecklenburgisches Flurnamenarchiv",
+  NRW: "Nachlass Richard Wossidlos",
+  MWB: "Mecklenburgisches Wörterbuch",
+  LIT: "Literaturobjekte",
+  PWA: "Publikationen Wossidlo-Archiv",
+};
+const TYPE_PREFIX_DESCRIPTIONS = {
+  mwb: "Mecklenburgisches Wörterbuch",
+};
+const NODE_TYPE_INFO = {
+  am_word: {
+    label: "Word",
+    description: "A hierarchical keyword thesaurus based on Wossidlo's classification, including Low German expressions and spelling variants.",
+  },
+  mwb_article: {
+    label: "Dictionary article",
+    description: "An article in the Mecklenburgisches Wörterbuch (MWB).",
+  },
+  mwb_abbrev_lit: {
+    label: "Literature abbreviation",
+    description: "A literature abbreviation used in the Mecklenburgisches Wörterbuch (MWB).",
+  },
+};
+const EDGE_TYPE_INFO = {
+  mwb_crossref_wossi: {
+    label: "Cross-reference between Mecklenburgisches Wörterbuch articles",
+    description: "This cross-reference is based on the WossiDiA index.",
+    roleDescriptions: {
+      linking_word: "This word is what creates the link between the articles.",
+    },
+  },
+  mwb_record: {
+    label: "Dictionary article and archive record",
+    description: "Links a dictionary article to a record in the WossiDiA archive topology.",
+    roleDescriptions: {
+      linking_word: "This word is what creates the link between the article and record.",
+    },
+  },
+};
 
 let state = {
   dataset: null, algo: "louvain",
   nodes: [], links: [], nodeById: new Map(),
   hiddenComms: new Set(), selected: null, raw: null,
+  hyperedgeFilter: "all",
 };
 let wossidiaGroupColors = new Map();
+const legendClickTimers = new WeakMap();
 
 const svg = d3.select("svg");
 const g = svg.append("g");
 const linkLayer = g.append("g").attr("class", "links");
+const projectedLinkLayer = g.append("g").attr("class", "projected-links");
 const nodeLayer = g.append("g").attr("class", "nodes");
 const tooltip = d3.select("#tooltip");
 const canvasWrap = document.getElementById("canvas-wrap");
@@ -181,9 +244,26 @@ const zoomBehavior = d3.zoom()
   .on("end", () => canvasWrap.classList.remove("panning"));
 svg.call(zoomBehavior);
 svg.on("click", (ev) => { if (ev.target === svg.node()) resetHighlight(); });
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") resetHighlight();
+});
 
 document.getElementById("reset-view").addEventListener("click", () => {
-  svg.transition().duration(400).call(zoomBehavior.transform, d3.zoomIdentity);
+  const pivot = state.raw.pivot_id === undefined
+    ? null
+    : state.nodeById.get(state.raw.pivot_id);
+  if (!pivot) {
+    svg.transition().duration(400).call(zoomBehavior.transform, d3.zoomIdentity);
+    return;
+  }
+
+  const { w, h } = sizeOf(d3.select("#canvas-wrap"));
+  const scale = 1.4;
+  const transform = d3.zoomIdentity
+    .translate(w / 2, h / 2)
+    .scale(scale)
+    .translate(-pivot.x, -pivot.y);
+  svg.transition().duration(400).call(zoomBehavior.transform, transform);
 });
 
 function colorFor(commId){
@@ -193,6 +273,12 @@ function colorFor(commId){
 
 function colorForGroup(group){
   return wossidiaGroupColors.get(group) || "#3a4050";
+}
+
+function prefixDescription(signature){
+  if (typeof signature !== "string") return null;
+  const prefix = signature.match(/^([A-Z]{3})-/)?.[1];
+  return prefix ? PREFIX_DESCRIPTIONS[prefix] || null : null;
 }
 
 function sizeOf(container){
@@ -229,6 +315,8 @@ function loadDataset(name){
   state.dataset = name;
   state.hiddenComms = new Set();
   state.selected = null;
+  state.hyperedgeFilter = "all";
+  document.getElementById("hyperedge-filter").value = "all";
 
   const d = ALL_DATA[name];
   state.raw = d;
@@ -308,7 +396,20 @@ function buildLegend(){
     total.className = "n";
     total.textContent = count;
     row.append(swatch, label, total);
-    row.addEventListener("click", () => toggleCommunity(comm));
+    row.addEventListener("click", () => {
+      clearTimeout(legendClickTimers.get(row));
+      const timer = setTimeout(() => {
+        toggleCommunity(comm);
+        legendClickTimers.delete(row);
+      }, 250);
+      legendClickTimers.set(row, timer);
+    });
+    row.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      clearTimeout(legendClickTimers.get(row));
+      legendClickTimers.delete(row);
+      isolateCommunity(comm);
+    });
     legend.appendChild(row);
   });
 
@@ -318,23 +419,57 @@ function buildLegend(){
     row.dataset.comm = "__none__";
     row.innerHTML = `<span class="swatch" style="background:#3a4050;border:1px dashed #7a8296"></span>
       <span class="lbl">not in this algorithm's subgraph</span><span class="n">${unknownCount}</span>`;
-    row.addEventListener("click", () => toggleCommunity(null));
+    row.addEventListener("click", () => {
+      clearTimeout(legendClickTimers.get(row));
+      const timer = setTimeout(() => {
+        toggleCommunity(null);
+        legendClickTimers.delete(row);
+      }, 250);
+      legendClickTimers.set(row, timer);
+    });
+    row.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      clearTimeout(legendClickTimers.get(row));
+      legendClickTimers.delete(row);
+      isolateCommunity(null);
+    });
     legend.appendChild(row);
   }
 }
 
-function toggleCommunity(comm){
-  const key = state.raw.mode === "wossidia"
+function legendKey(comm){
+  return state.raw.mode === "wossidia"
     ? comm
     : (comm === null ? "__none__" : comm);
-  if (state.hiddenComms.has(key)) state.hiddenComms.delete(key); else state.hiddenComms.add(key);
-  document.querySelectorAll(".legend-item").forEach(el => {
-    const k = state.raw.mode === "wossidia"
-      ? el.dataset.comm
-      : (el.dataset.comm === "__none__" ? "__none__" : +el.dataset.comm);
-    el.classList.toggle("dimmed", state.hiddenComms.has(k));
+}
+
+function legendRowKey(row){
+  if (state.raw.mode === "wossidia") return row.dataset.comm;
+  return row.dataset.comm === "__none__" ? "__none__" : +row.dataset.comm;
+}
+
+function updateLegendVisibility(){
+  document.querySelectorAll(".legend-item").forEach(row => {
+    row.classList.toggle("dimmed", state.hiddenComms.has(legendRowKey(row)));
   });
   applyFade();
+}
+
+function toggleCommunity(comm){
+  const key = legendKey(comm);
+  if (state.hiddenComms.has(key)) state.hiddenComms.delete(key); else state.hiddenComms.add(key);
+  updateLegendVisibility();
+}
+
+function isolateCommunity(comm){
+  const key = legendKey(comm);
+  const keys = [...document.querySelectorAll(".legend-item")].map(legendRowKey);
+  const isAlreadyIsolated = !state.hiddenComms.has(key) &&
+    keys.every(otherKey => otherKey === key || state.hiddenComms.has(otherKey));
+  state.hiddenComms = isAlreadyIsolated
+    ? new Set()
+    : new Set(keys.filter(otherKey => otherKey !== key));
+  updateLegendVisibility();
 }
 
 function isHidden(node){
@@ -347,14 +482,30 @@ function isHidden(node){
 
 function applyFade(){
   nodeLayer.selectAll("g.node").classed("faded", d => isHidden(d));
+  nodeLayer.selectAll("g.node").classed("filtered", isFilteredNode);
   linkLayer.selectAll("line").classed("faded", l =>
     (state.raw.mode === "wossidia" && isHidden(l)) ||
     isHidden(l.source) || isHidden(l.target)
   );
+  linkLayer.selectAll("line").classed("filtered", isFilteredLink);
+}
+
+function isFilteredNode(node){
+  if (state.raw.mode !== "wossidia") return false;
+  if (state.hyperedgeFilter === "only") return !node.is_relationship;
+  if (state.hyperedgeFilter === "hide") return Boolean(node.is_relationship);
+  return false;
+}
+
+function isFilteredLink(link){
+  if (state.raw.mode !== "wossidia" || state.hyperedgeFilter === "all") return false;
+  const isHyperedgeLink = Boolean(link.source.is_relationship || link.target.is_relationship);
+  return state.hyperedgeFilter === "only" ? !isHyperedgeLink : isHyperedgeLink;
 }
 
 function renderGraph(){
   linkLayer.selectAll("*").remove();
+  projectedLinkLayer.selectAll("*").remove();
   nodeLayer.selectAll("*").remove();
 
   linkLayer.selectAll("line").data(state.links).join("line")
@@ -384,8 +535,10 @@ function renderGraph(){
         ((communityOf(d) === null || communityOf(d) === undefined) ? " unclustered" : "") +
         (state.selected?.id === d.id ? " selected" : ""))
       .attr("transform", d => `translate(${d.x},${d.y})`);
-    gEnter.append("circle")
-      .attr("r", d => radiusFor(d))
+    gEnter.append("path")
+      .attr("d", d => d.is_relationship
+        ? d3.symbol().type(d3.symbolTriangle).size((radiusFor(d) * 1.2) ** 2)()
+        : d3.symbol().type(d3.symbolCircle).size(radiusFor(d) ** 2)())
       .attr("fill", d => state.raw.mode === "wossidia"
         ? colorForGroup(d.group_label)
         : colorFor(communityOf(d)))
@@ -411,6 +564,10 @@ function renderGraph(){
         d.x = ev.x; d.y = ev.y;
         d3.select(this).attr("transform", `translate(${d.x},${d.y})`);
         linkLayer.selectAll("line")
+          .filter(l => l.source.id === d.id || l.target.id === d.id)
+          .attr("x1", l => l.source.x).attr("y1", l => l.source.y)
+          .attr("x2", l => l.target.x).attr("y2", l => l.target.y);
+        projectedLinkLayer.selectAll("line")
           .filter(l => l.source.id === d.id || l.target.id === d.id)
           .attr("x1", l => l.source.x).attr("y1", l => l.source.y)
           .attr("x2", l => l.target.x).attr("y2", l => l.target.y);
@@ -442,19 +599,58 @@ function hideTooltip(){ tooltip.style("display", "none"); }
 function selectNode(d){
   state.selected = d;
   const neighborIds = new Set([d.id]);
+  const relationshipIds = new Set();
+  const projectedLinks = [];
   state.links.forEach(l => {
-    if (l.source.id === d.id) neighborIds.add(l.target.id);
-    if (l.target.id === d.id) neighborIds.add(l.source.id);
+    if (l.source.id === d.id) {
+      neighborIds.add(l.target.id);
+      if (l.is_hyperedge_link) relationshipIds.add(l.target.id);
+    }
+    if (l.target.id === d.id) {
+      neighborIds.add(l.source.id);
+      if (l.is_hyperedge_link) relationshipIds.add(l.source.id);
+    }
   });
+  if (state.hyperedgeFilter === "hide") {
+    const pivot = state.nodeById.get(state.raw.pivot_id);
+    state.links.forEach(l => {
+      if (!l.is_hyperedge_link) return;
+      const relationship = l.source.is_relationship ? l.source : l.target;
+      const participant = l.source.is_relationship ? l.target : l.source;
+      if (!relationshipIds.has(relationship.id) || participant.is_relationship) return;
+      neighborIds.add(participant.id);
+      if (pivot && participant.id !== pivot.id) {
+        projectedLinks.push({
+          id: `${relationship.id}:${participant.id}`,
+          source: pivot,
+          target: participant,
+          group_label: l.group_label,
+        });
+      }
+    });
+  }
+  projectedLinkLayer.selectAll("line")
+    .data(projectedLinks, l => l.id)
+    .join("line")
+    .attr("class", "link projected-link")
+    .attr("stroke", l => colorForGroup(l.group_label))
+    .attr("stroke-opacity", 0.9)
+    .attr("stroke-dasharray", "5,3")
+    .attr("x1", l => l.source.x).attr("y1", l => l.source.y)
+    .attr("x2", l => l.target.x).attr("y2", l => l.target.y);
   nodeLayer.selectAll("g.node").classed("faded", n => !neighborIds.has(n.id));
   nodeLayer.selectAll("g.node").classed("selected", n => n.id === d.id)
     .select("text").text(n => n.label);
   linkLayer.selectAll("line").classed("faded", l => !(neighborIds.has(l.source.id) && neighborIds.has(l.target.id)));
+  nodeLayer.selectAll("g.node").classed("filtered", isFilteredNode);
+  linkLayer.selectAll("line").classed("filtered", isFilteredLink);
   renderDetail(d, neighborIds.size - 1);
 }
 
 function resetHighlight(){
   state.selected = null;
+  projectedLinkLayer.selectAll("*").remove();
+  document.getElementById("detail-title").textContent = "Node detail";
   applyFade();
   nodeLayer.selectAll("g.node").classed("selected", false)
     .select("text").text(n => n.degree > (d3.max(state.nodes, node => node.degree) || 1) * 0.32 ? n.label : "");
@@ -464,14 +660,60 @@ function resetHighlight(){
 
 function renderDetail(d, neighborCount){
   if (state.raw.mode === "wossidia"){
+    if (d.is_relationship) {
+      renderEdgeDetail({
+        edge_type: d.label,
+        edge_id: d.edge_id,
+        attributes: d.attributes,
+        is_hyperedge_link: true,
+      });
+      return;
+    }
+    document.getElementById("detail-title").textContent = "Node detail";
+    const collection = prefixDescription(d.signature);
+    const nodeType = d.group_label?.replace(/^Node: /, "");
+    const typeInfo = NODE_TYPE_INFO[nodeType];
+    const typePrefix = nodeType?.match(/^([a-z]+)_/)?.[1];
+    const typePrefixDescription = typePrefix
+      ? TYPE_PREFIX_DESCRIPTIONS[typePrefix]
+      : null;
+    const incidentRelationships = new Map();
+    state.links.forEach(link => {
+      const relationship = link.source.id === d.id && link.target.is_relationship
+        ? link.target
+        : link.target.id === d.id && link.source.is_relationship
+          ? link.source
+          : null;
+      if (relationship) incidentRelationships.set(relationship.id, relationship);
+    });
+    const relationships = [...incidentRelationships.values()];
+    const relationshipsHtml = relationships.map(relationship => {
+      const relationshipInfo = EDGE_TYPE_INFO[relationship.label];
+      const participants = relationship.attributes?.participants || [];
+      const participantRows = participants.map(participant => {
+        const node = state.nodeById.get(participant.node_id);
+        const label = node?.label || `node ${participant.node_id}`;
+        const role = escapeHtml(participant.role || "participant");
+        const collection = node ? prefixDescription(node.signature) : null;
+        const roleDescription = relationshipInfo?.roleDescriptions?.[participant.role];
+        return `<div class="row"><b>${role}:</b> ${escapeHtml(label)}${collection ? ` — ${escapeHtml(collection)}` : ""}${roleDescription ? `<br/>${escapeHtml(roleDescription)}` : ""}</div>`;
+      }).join("");
+      const participantCount = participants.length;
+      const summary = `${relationship.label}${relationship.edge_id !== undefined ? ` · #${relationship.edge_id}` : ""} · ${participantCount} participant${participantCount === 1 ? "" : "s"}`;
+      return `<details class="relationship-entry"><summary>${escapeHtml(summary)}</summary><div class="relationship-content">${relationshipInfo ? `<div class="row"><b>${escapeHtml(relationshipInfo.label)}</b><br/>${escapeHtml(relationshipInfo.description)}</div>` : ""}${participantRows}</div></details>`;
+    }).join("");
     const attributes = Object.entries(d.attributes || {})
       .map(([key, value]) => `<div class="row"><b>${escapeHtml(key)}:</b> ${formatValue(value)}</div>`)
       .join("");
     document.getElementById("detail").innerHTML = `
       <div class="kw">${escapeHtml(d.label)}</div>
-      <div class="row"><b>Type:</b> ${escapeHtml(d.group_label || "Relationship")}</div>
+      <div class="row"><b>Type:</b> ${escapeHtml(typeInfo?.label || nodeType || "Unknown")} ${typeInfo ? `(${escapeHtml(nodeType)})` : ""}</div>
+      ${typeInfo?.description ? `<div class="row">${escapeHtml(typeInfo.description)}</div>` : ""}
+      ${typePrefixDescription ? `<div class="row"><b>${escapeHtml(typePrefix.toUpperCase())}:</b> ${escapeHtml(typePrefixDescription)}</div>` : ""}
       ${d.signature ? `<div class="row"><b>Signature:</b> ${escapeHtml(d.signature)}</div>` : ""}
+      ${collection ? `<div class="row"><b>Collection:</b> ${escapeHtml(collection)}</div>` : ""}
       <div class="row"><b>Degree:</b> ${d.degree}</div>
+      ${relationshipsHtml ? `<details class="relationship-list"><summary>Relationships (${relationships.length})</summary>${relationshipsHtml}</details>` : ""}
       ${attributes}
     `;
     return;
@@ -495,15 +737,28 @@ function renderDetail(d, neighborCount){
 }
 
 function renderEdgeDetail(edge){
-  const roles = (edge.roles || []).filter(Boolean).map(escapeHtml);
+  document.getElementById("detail-title").textContent = "Hyperedge detail";
+  const typeInfo = EDGE_TYPE_INFO[edge.edge_type];
   const attributes = Object.entries(edge.attributes || {})
     .filter(([key]) => key !== "participants")
     .map(([key, value]) => `<div class="row"><b>${escapeHtml(key)}:</b> ${formatValue(value)}</div>`)
     .join("");
+  const participants = edge.attributes?.participants || [];
+  const participantDetails = participants.map(participant => {
+    const node = state.nodeById.get(participant.node_id);
+    const roleDescription = typeInfo?.roleDescriptions?.[participant.role];
+    if (!node) {
+      return `<div class="row"><b>${escapeHtml(participant.role || "participant")}:</b> node ${escapeHtml(participant.node_id)}${roleDescription ? `<br/>${escapeHtml(roleDescription)}` : ""}</div>`;
+    }
+    const collection = prefixDescription(node.signature);
+    return `<div class="row"><b>${escapeHtml(participant.role || "participant")}:</b> ${escapeHtml(node.label)}${collection ? ` — ${escapeHtml(collection)}` : ""}${roleDescription ? `<br/>${escapeHtml(roleDescription)}` : ""}</div>`;
+  }).join("");
   document.getElementById("detail").innerHTML = `
     <div class="kw">${escapeHtml(edge.edge_type)}</div>
-    <div class="row"><b>Relationship ID:</b> ${escapeHtml(edge.edge_id)}</div>
-    ${roles.length ? `<div class="row"><b>Roles:</b> ${roles.join(", ")}</div>` : ""}
+    ${typeInfo ? `<div class="row"><b>Meaning:</b> ${escapeHtml(typeInfo.label)}</div><div class="row">${escapeHtml(typeInfo.description)}</div>` : ""}
+    ${edge.edge_id !== undefined ? `<div class="row"><b>Relationship ID:</b> ${escapeHtml(edge.edge_id)}</div>` : ""}
+    ${edge.is_hyperedge_link ? `<div class="row"><b>Represents:</b> Hyperedge (${participants.length} participants)</div>` : ""}
+    ${participantDetails}
     ${attributes}
   `;
 }
@@ -543,6 +798,11 @@ document.getElementById("search").addEventListener("input", (ev) => {
 
 document.getElementById("algo-select").addEventListener("change", (ev) => {
   applyAlgorithm(ev.target.value);
+});
+
+document.getElementById("hyperedge-filter").addEventListener("change", (ev) => {
+  state.hyperedgeFilter = ev.target.value;
+  resetHighlight();
 });
 
 const sel = document.getElementById("dataset-select");

@@ -80,53 +80,42 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
                             "role": _type_name(link.get("role"), ""),
                         }
                     )
-        if not participants:
+        if len(participants) < 2:
             continue
 
         edge_attributes = edge.get("attributes")
         details = dict(edge_attributes) if isinstance(edge_attributes, dict) else {}
         details["participants"] = participants
-        if len(participants) == 2:
+        relationship = {
+            "id": relationship_id,
+            "edge_id": edge_id,
+            "label": edge_type,
+            "group_label": group_label,
+            "attributes": details,
+            "degree": len(participants),
+            "regions": [],
+            "cross_region": False,
+            "document_frequency_ratio": 0,
+            "is_relationship": True,
+        }
+        relationships.append(relationship)
+        degrees[relationship_id] = len(participants)
+        for participant in participants:
+            participant_id = participant["node_id"]
             links.append(
                 {
-                    "source": participants[0]["node_id"],
-                    "target": participants[1]["node_id"],
+                    "source": participant_id,
+                    "target": relationship_id,
                     "weight": 1,
                     "edge_type": edge_type,
                     "group_label": group_label,
                     "edge_id": edge_id,
-                    "roles": [participant["role"] for participant in participants],
+                    "roles": [participant["role"]],
                     "attributes": details,
+                    "is_hyperedge_link": True,
                 }
             )
-            for participant in participants:
-                degrees[participant["node_id"]] += 1
-        else:
-            relationship = {
-                "id": relationship_id,
-                "label": edge_type,
-                "group_label": group_label,
-                "attributes": details,
-                "degree": len(participants),
-                "regions": [],
-                "cross_region": False,
-                "document_frequency_ratio": 0,
-                "is_relationship": True,
-            }
-            relationships.append(relationship)
-            degrees[relationship_id] = len(participants)
-            for participant in participants:
-                participant_id = participant["node_id"]
-                links.append(
-                    {
-                        "source": participant_id,
-                        "target": relationship_id,
-                        "weight": 1,
-                        "edge_type": edge_type,
-                        "group_label": group_label,
-                    }
-                )
-                degrees[participant_id] += 1
+            degrees[participant_id] += 1
 
     for node in source_nodes:
         node_id = node["id"]
@@ -158,6 +147,7 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
     return {
         "mode": "wossidia",
         "dataset": f"WossiDiA {subgraph.pivot_id} (depth {max_depth})",
+        "pivot_id": subgraph.pivot_id,
         "total_graph_nodes": len(nodes),
         "total_graph_edges": len(links),
         "shown_nodes": len(nodes),
