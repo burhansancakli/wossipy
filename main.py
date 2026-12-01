@@ -47,3 +47,6 @@ print(
 #270002877
 #180002777 # adler am_word, degree 1 empfohlen
 #752665264
+
+# Werwolf und Vampire als Coccurenze Graph
+#python show_subgraph.py XMD-M030-000-011-349 --second-pivot XMD-M030-000-002-462 --max-depth 1 --output wossidia.html
