@@ -89,6 +89,17 @@ The starting node can also be specified by its WossiDiA signature:
 python show_subgraph.py XMD-M030-000-011-349 --max-depth 1 --output wossidia.html
 ```
 
+To compare two nodes, pass the second ID or signature with `--second-pivot`.
+The same depth is fetched around each pivot; their neighborhoods are merged,
+and shared nodes are highlighted:
+
+```sh
+python show_subgraph.py XMD-M030-000-011-349 \
+  --second-pivot XMD-M030-000-002-462 \
+  --max-depth 1 \
+  --output wossidia.html
+```
+
 Use `--edge-type` more than once to include only selected edge types. You can
 also export from Python:
 

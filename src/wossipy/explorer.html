@@ -16,6 +16,20 @@
     --line:#333a4a;
     --text-soft:#8891a3;
   }
+  const cooccurrenceInfo = document.getElementById("cooccurrence-info");
+  if (d.cooccurrence) {
+    const pivots = d.pivot_ids.map(id => state.nodeById.get(id)).filter(Boolean);
+    const sharedCount = state.nodes.filter(node => node.is_shared && !node.is_relationship).length;
+    cooccurrenceInfo.hidden = false;
+    cooccurrenceInfo.textContent =
+      `Depth ${d.max_depth ?? "?"} around both pivots. ` +
+      `White outlines mark nodes in both neighborhoods (${sharedCount} shared). ` +
+      `Gold outline: ${pivots[0]?.label ?? d.pivot_ids[0]}; ` +
+      `teal outline: ${pivots[1]?.label ?? d.pivot_ids[1]}.`;
+  } else {
+    cooccurrenceInfo.hidden = true;
+    cooccurrenceInfo.textContent = "";
+  }
   *{box-sizing:border-box;}
   html,body{margin:0;height:100%;background:var(--ink);color:var(--parchment);
     font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;
@@ -80,6 +94,7 @@
     border-radius:10px;padding:1px 8px;margin:2px 3px 0 0;font-size:11px;color:var(--text-soft);}
   #detail .region-pill.cross{border-color:var(--rust);color:var(--rust);}
   #detail-empty{color:var(--text-soft);font-style:italic;}
+  #cooccurrence-info{font-size:11px;color:var(--text-soft);line-height:1.5;margin:8px 0;}
 
   #canvas-wrap{position:relative;overflow:hidden;background:
     radial-gradient(ellipse at 50% 40%, #1a1e28 0%, var(--ink) 72%);cursor:grab;}
@@ -88,6 +103,9 @@
   .link{stroke:#4a5266;stroke-opacity:.62;}
   .node circle,.node path{stroke:var(--ink);stroke-width:1.2px;cursor:pointer;}
   .node.cross circle,.node.cross path{stroke:var(--gold);stroke-width:2px;stroke-dasharray:2,1.5;}
+  .node.shared path{stroke:#fff;stroke-width:2.5px;stroke-dasharray:2,1;}
+  .node.pivot-one path{stroke:#ffd166;stroke-width:3px;}
+  .node.pivot-two path{stroke:#5eead4;stroke-width:3px;}
   .node.unclustered circle,.node.unclustered path{fill:#3a4050 !important;stroke:#565f74;stroke-dasharray:1.5,1.5;}
   .node.selected circle,.node.selected path{stroke:var(--gold);stroke-width:3px;filter:brightness(1.7);}
   .node.selected text{fill:var(--gold);font-size:12px;font-weight:700;}
@@ -142,6 +160,7 @@
   <aside>
     <h2 class="side-title" id="groups-title">Communities</h2>
     <input id="search" placeholder="search a keyword (e.g. werewolf)..."/>
+    <div id="cooccurrence-info" hidden></div>
     <div id="legend"></div>
   </aside>
 
@@ -251,20 +270,29 @@ document.addEventListener("keydown", (ev) => {
 });
 
 document.getElementById("reset-view").addEventListener("click", () => {
-  const pivot = state.raw.pivot_id === undefined
-    ? null
-    : state.nodeById.get(state.raw.pivot_id);
-  if (!pivot) {
+  const pivotIds = state.raw.pivot_ids?.length
+    ? state.raw.pivot_ids
+    : [state.raw.pivot_id];
+  const pivots = pivotIds.map(id => state.nodeById.get(id)).filter(Boolean);
+  if (!pivots.length) {
     svg.transition().duration(400).call(zoomBehavior.transform, d3.zoomIdentity);
     return;
   }
 
   const { w, h } = sizeOf(d3.select("#canvas-wrap"));
-  const scale = 1.4;
+  const centerX = pivots.reduce((sum, node) => sum + node.x, 0) / pivots.length;
+  const centerY = pivots.reduce((sum, node) => sum + node.y, 0) / pivots.length;
+  const span = Math.max(
+    100,
+    ...pivots.map(node => Math.max(Math.abs(node.x - centerX), Math.abs(node.y - centerY)) * 2)
+  );
+  const scale = pivots.length === 1
+    ? 1.4
+    : Math.min(1.8, Math.max(0.6, Math.min(w, h) * 0.65 / span));
   const transform = d3.zoomIdentity
     .translate(w / 2, h / 2)
     .scale(scale)
-    .translate(-pivot.x, -pivot.y);
+    .translate(-centerX, -centerY);
   svg.transition().duration(400).call(zoomBehavior.transform, transform);
 });
 
@@ -534,6 +562,8 @@ function renderGraph(){
   nodeLayer.selectAll("g.node").data(state.nodes, d => d.id).join(enter => {
     const gEnter = enter.append("g")
       .attr("class", d => "node" + (d.cross_region ? " cross" : "") +
+        (d.is_pivot ? ` pivot pivot-${d.pivot_number === 1 ? "one" : "two"}` : "") +
+        (d.is_shared ? " shared" : "") +
         ((communityOf(d) === null || communityOf(d) === undefined) ? " unclustered" : "") +
         (state.selected?.id === d.id ? " selected" : ""))
       .attr("transform", d => `translate(${d.x},${d.y})`);
@@ -714,7 +744,11 @@ function renderDetail(d, neighborCount){
       ${typePrefixDescription ? `<div class="row"><b>${escapeHtml(typePrefix.toUpperCase())}:</b> ${escapeHtml(typePrefixDescription)}</div>` : ""}
       ${d.signature ? `<div class="row"><b>Signature:</b> ${escapeHtml(d.signature)}</div>` : ""}
       ${collection ? `<div class="row"><b>Collection:</b> ${escapeHtml(collection)}</div>` : ""}
+      ${d.is_pivot ? `<div class="row"><b>Pivot:</b> ${d.pivot_number}</div>` : ""}
+      ${d.is_shared ? '<div class="row"><b>Shared context:</b> This node is in both pivot neighborhoods.</div>' : ""}
       <div class="row"><b>Degree:</b> ${d.degree}</div>
+      ${d.is_pivot ? `<div class="row"><b>Co-occurrence pivot:</b> ${d.pivot_number}</div>` : ""}
+      ${d.is_shared ? '<div class="row"><b>Shared:</b> This node is in both pivot neighborhoods.</div>' : ""}
       ${relationshipsHtml ? `<details class="relationship-list"><summary>Relationships (${relationships.length})</summary>${relationshipsHtml}</details>` : ""}
       ${attributes}
     `;

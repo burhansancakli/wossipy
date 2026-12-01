@@ -24,7 +24,7 @@ def _type_name(value: Any, default: str) -> str:
 def _node_label(node: dict[str, Any], node_id: int) -> str:
     attributes = node.get("attributes")
     if isinstance(attributes, dict):
-        for key in ("name", "title", "abbrev", "word"):
+        for key in ("name", "title", "lemma", "abbrev", "word"):
             value = attributes.get(key)
             if value:
                 return str(value)
@@ -42,6 +42,12 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
         if isinstance(node.get("id"), int) and not isinstance(node.get("id"), bool)
     ]
     node_ids = {node["id"] for node in source_nodes}
+    cooccurrence = subgraph.metadata.get("cooccurrence") is True
+    first_node_ids = set(subgraph.metadata.get("first_node_ids", []))
+    second_node_ids = set(subgraph.metadata.get("second_node_ids", []))
+    pivot_ids = subgraph.metadata.get("pivot_ids", [])
+    first_edge_ids = set(subgraph.metadata.get("first_edge_ids", []))
+    second_edge_ids = set(subgraph.metadata.get("second_edge_ids", []))
 
     for node in source_nodes:
         node_id = node["id"]
@@ -56,6 +62,11 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
         categories.add(group_label)
         edge_id = edge.get("id", index)
         relationship_id = f"edge:{edge_id}"
+        is_shared_relationship = (
+            cooccurrence
+            and edge_id in first_edge_ids
+            and edge_id in second_edge_ids
+        )
         participants: list[dict[str, Any]] = []
         seen_ids: set[int] = set()
         raw_links = edge.get("links")
@@ -97,6 +108,7 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
             "cross_region": False,
             "document_frequency_ratio": 0,
             "is_relationship": True,
+            "is_shared": is_shared_relationship,
         }
         relationships.append(relationship)
         degrees[relationship_id] = len(participants)
@@ -113,6 +125,7 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
                     "roles": [participant["role"]],
                     "attributes": details,
                     "is_hyperedge_link": True,
+                    "is_shared": is_shared_relationship,
                 }
             )
             degrees[participant_id] += 1
@@ -134,6 +147,17 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
                 "regions": [],
                 "cross_region": False,
                 "document_frequency_ratio": 0,
+                "is_pivot": cooccurrence and node_id in pivot_ids,
+                "pivot_number": (
+                    pivot_ids.index(node_id) + 1
+                    if cooccurrence and node_id in pivot_ids
+                    else None
+                ),
+                "is_shared": (
+                    cooccurrence
+                    and node_id in first_node_ids
+                    and node_id in second_node_ids
+                ),
             }
         )
 
@@ -144,10 +168,17 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
         key=lambda node: (-node["degree"], node["label"]),
     )
     max_depth = subgraph.metadata.get("max_depth", 1)
+    if cooccurrence:
+        dataset = f"Co-occurrence graph ({pivot_ids[0]} + {pivot_ids[1]}, depth {max_depth})"
+    else:
+        dataset = f"WossiDiA {subgraph.pivot_id} (depth {max_depth})"
     return {
         "mode": "wossidia",
-        "dataset": f"WossiDiA {subgraph.pivot_id} (depth {max_depth})",
+        "dataset": dataset,
         "pivot_id": subgraph.pivot_id,
+        "pivot_ids": pivot_ids if cooccurrence else [],
+        "cooccurrence": cooccurrence,
+        "max_depth": max_depth,
         "total_graph_nodes": len(nodes),
         "total_graph_edges": len(links),
         "shown_nodes": len(nodes),
@@ -183,7 +214,21 @@ def write_subgraph_html(
         .replace("<", "\\u003c")
         .replace(">", "\\u003e")
     )
-    page_title = title or f"WossiDiA graph around {subgraph.pivot_id}"
+    if title is not None:
+        page_title = title
+    elif data["cooccurrence"]:
+        pivot_labels = {
+            node["id"]: node["label"]
+            for node in data["nodes"]
+            if node.get("is_pivot")
+        }
+        first_pivot, second_pivot = data["pivot_ids"]
+        page_title = (
+            f"Co-occurrence graph: {pivot_labels.get(first_pivot, first_pivot)} "
+            f"and {pivot_labels.get(second_pivot, second_pivot)}"
+        )
+    else:
+        page_title = f"WossiDiA graph around {subgraph.pivot_id}"
     template = files("wossipy").joinpath("explorer.html").read_text(encoding="utf-8")
     html = template.replace("__DATA__", data_json).replace(
         "__TITLE__", escape(page_title)
