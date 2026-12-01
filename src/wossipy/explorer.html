@@ -74,6 +74,8 @@
   #detail .relationship-list{margin-top:8px;}
   #detail .relationship-entry{margin:6px 0 0 10px;}
   #detail .relationship-content{padding:3px 0 0 10px;}
+  #detail .participant-list{margin:6px 0;padding-left:22px;}
+  #detail .participant-list li{margin:6px 0;}
   #detail .region-pill{display:inline-block;background:var(--panel);border:1px solid var(--line);
     border-radius:10px;padding:1px 8px;margin:2px 3px 0 0;font-size:11px;color:var(--text-soft);}
   #detail .region-pill.cross{border-color:var(--rust);color:var(--rust);}
@@ -748,17 +750,17 @@ function renderEdgeDetail(edge){
     const node = state.nodeById.get(participant.node_id);
     const roleDescription = typeInfo?.roleDescriptions?.[participant.role];
     if (!node) {
-      return `<div class="row"><b>${escapeHtml(participant.role || "participant")}:</b> node ${escapeHtml(participant.node_id)}${roleDescription ? `<br/>${escapeHtml(roleDescription)}` : ""}</div>`;
+      return `<li><b>${escapeHtml(participant.role || "participant")}:</b> node ${escapeHtml(participant.node_id)}${roleDescription ? `<br/>${escapeHtml(roleDescription)}` : ""}</li>`;
     }
     const collection = prefixDescription(node.signature);
-    return `<div class="row"><b>${escapeHtml(participant.role || "participant")}:</b> ${escapeHtml(node.label)}${collection ? ` — ${escapeHtml(collection)}` : ""}${roleDescription ? `<br/>${escapeHtml(roleDescription)}` : ""}</div>`;
+    return `<li><b>${escapeHtml(participant.role || "participant")}:</b> ${escapeHtml(node.label)}${collection ? ` — ${escapeHtml(collection)}` : ""}${roleDescription ? `<br/>${escapeHtml(roleDescription)}` : ""}</li>`;
   }).join("");
   document.getElementById("detail").innerHTML = `
     <div class="kw">${escapeHtml(edge.edge_type)}</div>
     ${typeInfo ? `<div class="row"><b>Meaning:</b> ${escapeHtml(typeInfo.label)}</div><div class="row">${escapeHtml(typeInfo.description)}</div>` : ""}
     ${edge.edge_id !== undefined ? `<div class="row"><b>Relationship ID:</b> ${escapeHtml(edge.edge_id)}</div>` : ""}
     ${edge.is_hyperedge_link ? `<div class="row"><b>Represents:</b> Hyperedge (${participants.length} participants)</div>` : ""}
-    ${participantDetails}
+    ${participants.length ? `<details class="participant-details"><summary>Participants (${participants.length})</summary><ul class="participant-list">${participantDetails}</ul></details>` : ""}
     ${attributes}
   `;
 }

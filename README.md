@@ -83,6 +83,12 @@ Export a live subgraph to a static HTML file with the command-line helper:
 python show_subgraph.py 120000001 --max-depth 2 --output wossidia.html
 ```
 
+The starting node can also be specified by its WossiDiA signature:
+
+```sh
+python show_subgraph.py XMD-M030-000-011-349 --max-depth 1 --output wossidia.html
+```
+
 Use `--edge-type` more than once to include only selected edge types. You can
 also export from Python:
 
@@ -144,4 +150,3 @@ python show_subgraph.py 120000001 \
   --edge-type abbrev_lit \
   --edge-type ref_dir \
   --edge-type lit_abbrev
-

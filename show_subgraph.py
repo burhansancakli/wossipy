@@ -16,7 +16,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Fetch a WossiDiA subgraph and export a static HTML explorer."
     )
-    parser.add_argument("pivot_id", type=int, help="PowerGraph ID of the start node")
+    parser.add_argument(
+        "pivot",
+        help="PowerGraph ID or WossiDiA signature of the start node",
+    )
     parser.add_argument(
         "--edge-type",
         action="append",
@@ -40,8 +43,19 @@ def main() -> int:
         parser.error("--max-depth must be at least 1")
 
     try:
-        subgraph = WossiClient().get_incident_subgraph(
-            args.pivot_id,
+        client = WossiClient()
+        try:
+            pivot_id = int(args.pivot)
+        except ValueError:
+            node = client.get_node_by_signature(args.pivot)
+            pivot_id = node.get("id")
+            if isinstance(pivot_id, bool) or not isinstance(pivot_id, int):
+                raise ValueError(
+                    f"node lookup for signature {args.pivot!r} did not return a valid ID"
+                )
+
+        subgraph = client.get_incident_subgraph(
+            pivot_id,
             args.edge_type,
             max_depth=args.max_depth,
         )
