@@ -1,0 +1,258 @@
+"""Local web server for the interactive WossiDiA graph explorer."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import urlsplit
+
+from .client import WossiClient
+from .html_export import _explorer_data, _render_subgraph_html
+from .subgraph import Subgraph, _combine_subgraphs
+
+MAX_INTERACTIVE_DEPTH = 3
+MAX_REQUEST_BYTES = 1_048_576
+
+
+def _resolve_pivot(client: WossiClient, value: str) -> int:
+    try:
+        pivot_id = int(value)
+    except ValueError:
+        node = client.get_node_by_signature(value)
+        pivot_id = node.get("id")
+    if isinstance(pivot_id, bool) or not isinstance(pivot_id, int) or pivot_id < 0:
+        raise ValueError(f"could not resolve {value!r} to a valid node ID")
+    return pivot_id
+
+
+def _request_pivots(payload: dict[str, Any]) -> list[int]:
+    pivots = payload.get("pivots")
+    if (
+        not isinstance(pivots, list)
+        or not pivots
+        or any(
+            isinstance(pivot, bool) or not isinstance(pivot, int) or pivot < 0
+            for pivot in pivots
+        )
+    ):
+        raise ValueError("A non-empty list of valid pivot IDs is required")
+    return pivots
+
+
+def _pivot_index(payload: dict[str, Any], pivots: list[int]) -> int:
+    index = payload.get("pivot_index")
+    if (
+        isinstance(index, bool)
+        or not isinstance(index, int)
+        or not 0 <= index < len(pivots)
+    ):
+        raise ValueError("A valid pivot index is required")
+    return index
+
+
+def _build_subgraph(
+    client: WossiClient,
+    pivots: list[int],
+    *,
+    max_depth: int,
+) -> Subgraph:
+    if not pivots:
+        raise ValueError("A graph requires at least one pivot")
+    if len(set(pivots)) != len(pivots):
+        raise ValueError("Pivots must be different nodes")
+    if len(pivots) == 1:
+        return client.get_incident_subgraph(pivots[0], max_depth=max_depth)
+    subgraphs = [
+        client.get_incident_subgraph(pivot_id, max_depth=max_depth)
+        for pivot_id in pivots
+    ]
+    return _combine_subgraphs(subgraphs, max_depth=max_depth)
+
+
+def _empty_graph_data(max_depth: int) -> dict[str, Any]:
+    return {
+        "mode": "wossidia",
+        "dataset": f"WossiDiA graph (no pivots, depth {max_depth})",
+        "pivot_id": None,
+        "pivot_ids": [],
+        "cooccurrence": False,
+        "max_depth": max_depth,
+        "total_graph_nodes": 0,
+        "total_graph_edges": 0,
+        "shown_nodes": 0,
+        "top_keywords_overall": [],
+        "algorithms": {
+            "louvain": {
+                "available": True,
+                "modularity": None,
+                "n_communities": 0,
+            },
+            "girvan_newman": {
+                "available": False,
+                "modularity": None,
+                "n_communities": None,
+            },
+        },
+        "nodes": [],
+        "edges": [],
+    }
+
+
+def _make_handler(
+    client: WossiClient,
+    page: str,
+    default_depth: int,
+) -> type[BaseHTTPRequestHandler]:
+    class ExplorerRequestHandler(BaseHTTPRequestHandler):
+        def _send(self, status: int, body: bytes, content_type: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._send(status, body, "application/json; charset=utf-8")
+
+        def do_GET(self) -> None:
+            if urlsplit(self.path).path != "/":
+                self._send_json(404, {"error": "Not found"})
+                return
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+        def do_POST(self) -> None:
+            if urlsplit(self.path).path != "/api/subgraph":
+                self._send_json(404, {"error": "Not found"})
+                return
+            try:
+                content_length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"error": "Invalid Content-Length"})
+                return
+            if content_length <= 0 or content_length > MAX_REQUEST_BYTES:
+                self._send_json(400, {"error": "Request body is missing or too large"})
+                return
+            try:
+                payload = json.loads(self.rfile.read(content_length))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(400, {"error": "Request body must be valid JSON"})
+                return
+            if not isinstance(payload, dict):
+                self._send_json(400, {"error": "Request body must be a JSON object"})
+                return
+
+            action = payload.get("action", "set")
+            if not isinstance(action, str) or action not in {
+                "set",
+                "add",
+                "change",
+                "remove",
+            }:
+                self._send_json(
+                    400, {"error": "Action must be set, add, change, or remove"}
+                )
+                return
+            depth = payload.get("max_depth", default_depth)
+            if (
+                isinstance(depth, bool)
+                or not isinstance(depth, int)
+                or depth < 1
+                or depth > MAX_INTERACTIVE_DEPTH
+            ):
+                self._send_json(
+                    400,
+                    {"error": f"Depth must be between 1 and {MAX_INTERACTIVE_DEPTH}"},
+                )
+                return
+
+            try:
+                if action == "set":
+                    value = payload.get("node")
+                    if not isinstance(value, str) or not value.strip():
+                        raise ValueError("Enter a node ID or signature")
+                    pivots = [_resolve_pivot(client, value.strip())]
+                elif action == "add":
+                    value = payload.get("node")
+                    if not isinstance(value, str) or not value.strip():
+                        raise ValueError("Enter a node ID or signature")
+                    pivots = _request_pivots(payload)
+                    pivots.append(_resolve_pivot(client, value.strip()))
+                elif action == "change":
+                    pivots = _request_pivots(payload)
+                    index = _pivot_index(payload, pivots)
+                    value = payload.get("node")
+                    if not isinstance(value, str) or not value.strip():
+                        raise ValueError("Enter a replacement node ID or signature")
+                    pivots[index] = _resolve_pivot(client, value.strip())
+                else:
+                    pivots = _request_pivots(payload)
+                    pivots.pop(_pivot_index(payload, pivots))
+                    if not pivots:
+                        self._send_json(200, _empty_graph_data(depth))
+                        return
+
+                subgraph = _build_subgraph(client, pivots, max_depth=depth)
+                self._send_json(200, _explorer_data(subgraph))
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+            except RuntimeError as exc:
+                self._send_json(502, {"error": str(exc)})
+
+    return ExplorerRequestHandler
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Serve an interactive WossiDiA graph explorer on localhost."
+    )
+    parser.add_argument("pivot", help="PowerGraph ID or WossiDiA signature")
+    parser.add_argument(
+        "--max-depth",
+        type=int,
+        default=1,
+        choices=range(1, MAX_INTERACTIVE_DEPTH + 1),
+        help="relationship steps to load (1-3, default: 1)",
+    )
+    parser.add_argument(
+        "--port", type=int, default=8000, help="local port (default: 8000)"
+    )
+    args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+
+    try:
+        client = WossiClient()
+        pivot_id = _resolve_pivot(client, args.pivot)
+        subgraph = client.get_incident_subgraph(
+            pivot_id, max_depth=args.max_depth
+        )
+        page = _render_subgraph_html(
+            subgraph,
+            server_enabled=True,
+        )
+    except (RuntimeError, ValueError) as exc:
+        parser.exit(1, f"wossipy error: {exc}\n")
+
+    try:
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", args.port),
+            _make_handler(client, page, args.max_depth),
+        )
+    except OSError as exc:
+        parser.exit(1, f"wossipy error: could not start local server: {exc}\n")
+    print(f"Explorer running at http://127.0.0.1:{args.port}/ (Ctrl+C to stop)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping explorer.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

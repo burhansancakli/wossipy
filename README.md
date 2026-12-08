@@ -123,6 +123,27 @@ one shows its type and roles. Relationships with more participants use a
 junction node to avoid implying pairwise connections. `to_networkx()` remains
 available for Python graph analysis.
 
+### Run the live explorer
+
+To add other nodes while exploring, run the local Python server with a starting
+PowerGraph ID or WossiDiA signature:
+
+```sh
+python -m wossipy.server 120000001
+```
+
+Then open `http://127.0.0.1:8000`. Enter an ID or signature and choose a
+neighborhood depth from 1 to 3. **Set** replaces the graph with that node's
+neighborhood. **Add** combines the current pivot and the entered node as a
+co-occurrence graph with all active pivots. There is no fixed pivot-count
+limit. The active pivots appear in a list; each can be changed or removed
+independently. Removing the last pivot leaves an empty graph, and **Set** can
+start a new one.
+The dataset selector is hidden in this live mode. The server listens only on
+this computer; stop it with Ctrl+C. This live mode requires the project to be
+installed in the active environment. The static HTML export remains available
+separately.
+
 Look up a node by its numeric PowerGraph ID instead:
 
 ```python

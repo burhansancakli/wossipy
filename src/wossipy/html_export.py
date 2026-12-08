@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from html import escape
 from importlib.resources import files
 from pathlib import Path
@@ -43,11 +44,23 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
     ]
     node_ids = {node["id"] for node in source_nodes}
     cooccurrence = subgraph.metadata.get("cooccurrence") is True
-    first_node_ids = set(subgraph.metadata.get("first_node_ids", []))
-    second_node_ids = set(subgraph.metadata.get("second_node_ids", []))
     pivot_ids = subgraph.metadata.get("pivot_ids", [])
-    first_edge_ids = set(subgraph.metadata.get("first_edge_ids", []))
-    second_edge_ids = set(subgraph.metadata.get("second_edge_ids", []))
+    if not isinstance(pivot_ids, list):
+        pivot_ids = []
+    neighborhood_node_ids = subgraph.metadata.get("neighborhood_node_ids", [])
+    neighborhood_edge_ids = subgraph.metadata.get("neighborhood_edge_ids", [])
+    node_neighborhood_counts = Counter(
+        node_id
+        for neighborhood in neighborhood_node_ids
+        if isinstance(neighborhood, list)
+        for node_id in neighborhood
+    )
+    edge_neighborhood_counts = Counter(
+        edge_id
+        for neighborhood in neighborhood_edge_ids
+        if isinstance(neighborhood, list)
+        for edge_id in neighborhood
+    )
 
     for node in source_nodes:
         node_id = node["id"]
@@ -62,11 +75,7 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
         categories.add(group_label)
         edge_id = edge.get("id", index)
         relationship_id = f"edge:{edge_id}"
-        is_shared_relationship = (
-            cooccurrence
-            and edge_id in first_edge_ids
-            and edge_id in second_edge_ids
-        )
+        is_shared_relationship = cooccurrence and edge_neighborhood_counts[edge_id] > 1
         participants: list[dict[str, Any]] = []
         seen_ids: set[int] = set()
         raw_links = edge.get("links")
@@ -153,11 +162,7 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
                     if cooccurrence and node_id in pivot_ids
                     else None
                 ),
-                "is_shared": (
-                    cooccurrence
-                    and node_id in first_node_ids
-                    and node_id in second_node_ids
-                ),
+                "is_shared": cooccurrence and node_neighborhood_counts[node_id] > 1,
             }
         )
 
@@ -169,7 +174,7 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
     )
     max_depth = subgraph.metadata.get("max_depth", 1)
     if cooccurrence:
-        dataset = f"Co-occurrence graph ({pivot_ids[0]} + {pivot_ids[1]}, depth {max_depth})"
+        dataset = f"Co-occurrence graph ({len(pivot_ids)} pivots, depth {max_depth})"
     else:
         dataset = f"WossiDiA {subgraph.pivot_id} (depth {max_depth})"
     return {
@@ -207,6 +212,23 @@ def write_subgraph_html(
     title: str | None = None,
 ) -> Path:
     """Write an interactive HTML explorer for a subgraph and return its path."""
+    html = _render_subgraph_html(subgraph, title=title)
+
+    output = Path(output_path)
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(html, encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"could not write HTML graph to {output}: {exc}") from exc
+    return output
+
+
+def _render_subgraph_html(
+    subgraph: Subgraph,
+    *,
+    title: str | None = None,
+    server_enabled: bool = False,
+) -> str:
     data = _explorer_data(subgraph)
     data_json = json.dumps({data["dataset"]: data}, ensure_ascii=False)
     data_json = (
@@ -222,22 +244,18 @@ def write_subgraph_html(
             for node in data["nodes"]
             if node.get("is_pivot")
         }
-        first_pivot, second_pivot = data["pivot_ids"]
+        pivot_names = [
+            str(pivot_labels.get(pivot_id, pivot_id))
+            for pivot_id in data["pivot_ids"]
+        ]
         page_title = (
-            f"Co-occurrence graph: {pivot_labels.get(first_pivot, first_pivot)} "
-            f"and {pivot_labels.get(second_pivot, second_pivot)}"
+            f"Co-occurrence graph: {', '.join(pivot_names)}"
         )
     else:
         page_title = f"WossiDiA graph around {subgraph.pivot_id}"
     template = files("wossipy").joinpath("explorer.html").read_text(encoding="utf-8")
-    html = template.replace("__DATA__", data_json).replace(
-        "__TITLE__", escape(page_title)
+    return (
+        template.replace("__DATA__", data_json)
+        .replace("__TITLE__", escape(page_title))
+        .replace("__SERVER_MODE__", "true" if server_enabled else "false")
     )
-
-    output = Path(output_path)
-    try:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(html, encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(f"could not write HTML graph to {output}: {exc}") from exc
-    return output

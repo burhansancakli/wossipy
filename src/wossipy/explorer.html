@@ -16,20 +16,6 @@
     --line:#333a4a;
     --text-soft:#8891a3;
   }
-  const cooccurrenceInfo = document.getElementById("cooccurrence-info");
-  if (d.cooccurrence) {
-    const pivots = d.pivot_ids.map(id => state.nodeById.get(id)).filter(Boolean);
-    const sharedCount = state.nodes.filter(node => node.is_shared && !node.is_relationship).length;
-    cooccurrenceInfo.hidden = false;
-    cooccurrenceInfo.textContent =
-      `Depth ${d.max_depth ?? "?"} around both pivots. ` +
-      `White outlines mark nodes in both neighborhoods (${sharedCount} shared). ` +
-      `Gold outline: ${pivots[0]?.label ?? d.pivot_ids[0]}; ` +
-      `teal outline: ${pivots[1]?.label ?? d.pivot_ids[1]}.`;
-  } else {
-    cooccurrenceInfo.hidden = true;
-    cooccurrenceInfo.textContent = "";
-  }
   *{box-sizing:border-box;}
   html,body{margin:0;height:100%;background:var(--ink);color:var(--parchment);
     font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;
@@ -66,6 +52,28 @@
     color:var(--parchment);border-radius:4px;font-family:inherit;font-size:13px;margin-bottom:14px;}
   #search::placeholder{color:var(--text-soft);}
   #search:focus{outline:1px solid var(--gold);}
+  #pivot-form{border-top:1px solid var(--line);padding-top:12px;margin-bottom:14px;}
+  #pivot-form[hidden]{display:none;}
+  #pivot-form label{display:block;color:var(--text-soft);font-size:10px;
+    text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;}
+  #pivot-list{list-style:none;padding:0;margin:0 0 8px;}
+  .pivot-item{display:flex;align-items:center;gap:4px;padding:4px 0;border-bottom:1px solid var(--line);}
+  .pivot-label{min-width:0;flex:1;color:var(--parchment-dim);font-size:11px;overflow-wrap:anywhere;}
+  .pivot-item button{background:var(--panel);color:var(--parchment-dim);
+    border:1px solid var(--line);padding:4px 6px;border-radius:4px;font:inherit;font-size:10px;cursor:pointer;}
+  .pivot-item button:hover{border-color:var(--gold);color:var(--gold);}
+  .pivot-item button:disabled{opacity:.5;cursor:wait;}
+  #pivot-controls{display:grid;grid-template-columns:minmax(0,1fr) 82px;gap:5px;}
+  #pivot-input{min-width:0;background:var(--panel);color:var(--parchment);
+    border:1px solid var(--line);padding:7px;border-radius:4px;font:inherit;font-size:12px;}
+  #pivot-depth,#set-pivot-submit,#add-pivot-submit,#cancel-pivot-edit{background:var(--panel);color:var(--parchment-dim);
+    border:1px solid var(--line);padding:6px;border-radius:4px;font:inherit;font-size:11px;}
+  #pivot-actions{display:flex;grid-column:1/-1;gap:5px;}
+  #set-pivot-submit,#add-pivot-submit,#cancel-pivot-edit{flex:1;cursor:pointer;}
+  #set-pivot-submit:hover,#add-pivot-submit:hover,#cancel-pivot-edit:hover{border-color:var(--gold);color:var(--gold);}
+  #set-pivot-submit:disabled,#add-pivot-submit:disabled,#cancel-pivot-edit:disabled{opacity:.5;cursor:wait;}
+  #pivot-status{min-height:16px;margin-top:6px;color:var(--text-soft);font-size:11px;}
+  #pivot-status.error{color:#e28b75;}
 
   .legend-item{display:flex;align-items:center;gap:8px;padding:6px 7px;border-radius:4px;
     cursor:pointer;transition:background .12s, opacity .12s;font-size:12.5px;line-height:1.3;}
@@ -80,6 +88,10 @@
   #top-keywords li span.rank{color:var(--text-soft);width:20px;flex:none;}
 
   #detail{font-size:12.5px;color:var(--parchment-dim);line-height:1.6;}
+  #detail-add-pivot{width:100%;margin:0 0 10px;background:var(--panel);color:var(--parchment);
+    border:1px solid var(--line);padding:7px;border-radius:4px;font:inherit;font-size:12px;cursor:pointer;}
+  #detail-add-pivot:hover:not(:disabled){border-color:var(--gold);color:var(--gold);}
+  #detail-add-pivot:disabled{opacity:.55;cursor:default;}
   #detail .kw{font-size:16px;color:var(--gold);font-weight:700;margin-bottom:6px;}
   #detail .row{margin:6px 0;}
   #detail .row b{color:var(--parchment);}
@@ -104,8 +116,7 @@
   .node circle,.node path{stroke:var(--ink);stroke-width:1.2px;cursor:pointer;}
   .node.cross circle,.node.cross path{stroke:var(--gold);stroke-width:2px;stroke-dasharray:2,1.5;}
   .node.shared path{stroke:#fff;stroke-width:2.5px;stroke-dasharray:2,1;}
-  .node.pivot-one path{stroke:#ffd166;stroke-width:3px;}
-  .node.pivot-two path{stroke:#5eead4;stroke-width:3px;}
+  .node.pivot path{stroke:var(--pivot-color);stroke-width:3px;}
   .node.unclustered circle,.node.unclustered path{fill:#3a4050 !important;stroke:#565f74;stroke-dasharray:1.5,1.5;}
   .node.selected circle,.node.selected path{stroke:var(--gold);stroke-width:3px;filter:brightness(1.7);}
   .node.selected text{fill:var(--gold);font-size:12px;font-weight:700;}
@@ -131,7 +142,7 @@
 <div id="app">
   <header>
     <h1>__TITLE__</h1>
-    <div class="select-group">
+    <div class="select-group" id="dataset-group">
       <label for="dataset-select">Dataset</label>
       <select id="dataset-select"></select>
     </div>
@@ -160,6 +171,25 @@
   <aside>
     <h2 class="side-title" id="groups-title">Communities</h2>
     <input id="search" placeholder="search a keyword (e.g. werewolf)..."/>
+    <form id="pivot-form" hidden>
+      <h2 class="side-title">Active pivots</h2>
+      <ol id="pivot-list"></ol>
+      <label for="pivot-input">Enter a node ID or signature</label>
+      <div id="pivot-controls">
+        <input id="pivot-input" placeholder="PowerGraph ID or signature" autocomplete="off"/>
+        <select id="pivot-depth" aria-label="Neighborhood depth">
+          <option value="1">Depth 1</option>
+          <option value="2">Depth 2</option>
+          <option value="3">Depth 3</option>
+        </select>
+        <div id="pivot-actions">
+          <button id="set-pivot-submit" type="submit" value="set">Set</button>
+          <button id="add-pivot-submit" type="submit" value="add" aria-label="Add pivot">Add</button>
+          <button id="cancel-pivot-edit" type="button" hidden>Cancel</button>
+        </div>
+      </div>
+      <div id="pivot-status" role="status" aria-live="polite"></div>
+    </form>
     <div id="cooccurrence-info" hidden></div>
     <div id="legend"></div>
   </aside>
@@ -173,6 +203,7 @@
 
   <aside class="right">
     <h2 class="side-title" id="detail-title">Node detail</h2>
+    <button id="detail-add-pivot" type="button" hidden>Add as pivot</button>
     <div id="detail"><div id="detail-empty">Click or search a keyword for details.</div></div>
     <h2 class="side-title" id="top-list-title" style="margin-top:22px">Top keywords overall</h2>
     <ol id="top-keywords"></ol>
@@ -181,6 +212,7 @@
 
 <script>
 const ALL_DATA = __DATA__;
+const SERVER_MODE = __SERVER_MODE__;
 if (Object.values(ALL_DATA).some(d => d.mode === "wossidia")) {
   document.getElementById("app").classList.add("wossidia");
   document.getElementById("algo-group").hidden = true;
@@ -189,7 +221,11 @@ if (Object.values(ALL_DATA).some(d => d.mode === "wossidia")) {
   document.getElementById("stat-comm").parentElement.querySelector("span").textContent = "Types";
   document.getElementById("groups-title").textContent = "Node and edge types";
   document.getElementById("top-list-title").textContent = "Most connected nodes";
-  document.getElementById("search").placeholder = "search a node...";
+  document.getElementById("search").placeholder = "search name, ID, or signature...";
+}
+if (SERVER_MODE) {
+  document.getElementById("pivot-form").hidden = false;
+  document.getElementById("dataset-group").hidden = true;
 }
 
 const PALETTE = ["#c9a24b","#8a9a5b","#b3563b","#5c7a9e","#a0678c","#6ba3a0",
@@ -247,6 +283,8 @@ let state = {
   hiddenComms: new Set(), selected: null, raw: null,
   hyperedgeFilter: "all",
 };
+let editingPivotIndex = null;
+let pivotRequestInProgress = false;
 let wossidiaGroupColors = new Map();
 const legendClickTimers = new WeakMap();
 
@@ -296,6 +334,16 @@ document.getElementById("reset-view").addEventListener("click", () => {
   svg.transition().duration(400).call(zoomBehavior.transform, transform);
 });
 
+function centerOnNode(node){
+  const { w, h } = sizeOf(d3.select("#canvas-wrap"));
+  const scale = Math.min(8, Math.max(1.4, d3.zoomTransform(svg.node()).k));
+  const transform = d3.zoomIdentity
+    .translate(w / 2, h / 2)
+    .scale(scale)
+    .translate(-node.x, -node.y);
+  svg.transition().duration(450).call(zoomBehavior.transform, transform);
+}
+
 function colorFor(commId){
   if (commId === null || commId === undefined) return "#3a4050";
   return PALETTE[((commId % PALETTE.length) + PALETTE.length) % PALETTE.length];
@@ -303,6 +351,19 @@ function colorFor(commId){
 
 function colorForGroup(group){
   return wossidiaGroupColors.get(group) || "#3a4050";
+}
+
+function updateWossidiaGroupColors(reset = false){
+  if (reset) wossidiaGroupColors = new Map();
+  const groups = new Set([
+    ...state.nodes.map(n => n.group_label),
+    ...state.links.map(link => link.group_label),
+  ]);
+  [...groups].sort().forEach(group => {
+    if (!wossidiaGroupColors.has(group)) {
+      wossidiaGroupColors.set(group, PALETTE[wossidiaGroupColors.size % PALETTE.length]);
+    }
+  });
 }
 
 function prefixDescription(signature){
@@ -353,14 +414,12 @@ function loadDataset(name){
   state.nodes = d.nodes.map(n => ({ ...n }));
   state.links = d.edges.map(e => ({ ...e }));
   state.nodeById = new Map(state.nodes.map(n => [n.id, n]));
+  updateCooccurrenceInfo(d);
+  renderPivotList();
+  updatePivotControls();
+  document.getElementById("pivot-depth").value = String(d.max_depth || 1);
   if (d.mode === "wossidia"){
-    const groups = new Set([
-      ...state.nodes.map(n => n.group_label),
-      ...state.links.map(link => link.group_label),
-    ]);
-    wossidiaGroupColors = new Map(
-      [...groups].sort().map((group, index) => [group, PALETTE[index % PALETTE.length]])
-    );
+    updateWossidiaGroupColors(true);
   }
 
   const { w, h } = sizeOf(d3.select("#canvas-wrap"));
@@ -372,6 +431,111 @@ function loadDataset(name){
   applyAlgorithm(state.algo);
 }
 
+function updateCooccurrenceInfo(data){
+  const info = document.getElementById("cooccurrence-info");
+  if (!data.cooccurrence) {
+    info.hidden = true;
+    info.textContent = "";
+    return;
+  }
+  const pivots = data.pivot_ids.map(id => state.nodeById.get(id)).filter(Boolean);
+  const sharedCount = state.nodes.filter(node => node.is_shared && !node.is_relationship).length;
+  info.hidden = false;
+  info.textContent =
+    `Depth ${data.max_depth ?? "?"} around ${data.pivot_ids.length} pivots. ` +
+    `White outlines mark nodes in multiple neighborhoods (${sharedCount} shared). ` +
+    `Pivots: ${data.pivot_ids.map((id, index) =>
+      `${index + 1}. ${pivots[index]?.label ?? id}`
+    ).join("; ")}.`;
+}
+
+const PIVOT_COLORS = [
+  "#ffd166", "#5eead4", "#f472b6", "#a78bfa", "#fb923c",
+  "#60a5fa", "#a3e635", "#f87171", "#2dd4bf", "#e879f9",
+];
+
+function pivotColor(pivotNumber){
+  if (pivotNumber <= PIVOT_COLORS.length) return PIVOT_COLORS[pivotNumber - 1];
+  const hue = ((pivotNumber - 1) * 137.508) % 360;
+  return `hsl(${hue} 75% 65%)`;
+}
+
+function updatePivotControls(){
+  const setButton = document.getElementById("set-pivot-submit");
+  const addButton = document.getElementById("add-pivot-submit");
+  const cancelButton = document.getElementById("cancel-pivot-edit");
+  const input = document.getElementById("pivot-input");
+  const depth = document.getElementById("pivot-depth");
+  const pivotCount = activePivotIds().length;
+  const editing = editingPivotIndex !== null;
+  setButton.textContent = editing ? "Apply" : "Set";
+  setButton.value = editing ? "change" : "set";
+  setButton.disabled = pivotRequestInProgress;
+  addButton.hidden = pivotCount === 0 || editing;
+  addButton.disabled = pivotRequestInProgress;
+  cancelButton.hidden = !editing;
+  cancelButton.disabled = pivotRequestInProgress;
+  input.disabled = pivotRequestInProgress;
+  depth.disabled = pivotRequestInProgress;
+  updateDetailPivotButton(state.selected);
+}
+
+function updateDetailPivotButton(node){
+  const button = document.getElementById("detail-add-pivot");
+  const canAdd = SERVER_MODE && node && !node.is_relationship &&
+    state.raw.mode === "wossidia";
+  button.hidden = !canAdd;
+  if (!canAdd) return;
+  const alreadyActive = activePivotIds().includes(node.id);
+  button.textContent = alreadyActive ? "Already an active pivot" : "Add as pivot";
+  button.disabled = pivotRequestInProgress || alreadyActive;
+}
+
+function activePivotIds(){
+  if (Array.isArray(state.raw?.pivot_ids) && state.raw.pivot_ids.length) {
+    return [...state.raw.pivot_ids];
+  }
+  return Number.isInteger(state.raw?.pivot_id) ? [state.raw.pivot_id] : [];
+}
+
+function renderPivotList(){
+  const list = document.getElementById("pivot-list");
+  list.replaceChildren();
+  const pivots = activePivotIds();
+  if (!pivots.length) {
+    const empty = document.createElement("li");
+    empty.className = "pivot-label";
+    empty.textContent = "No active pivots";
+    list.appendChild(empty);
+    return;
+  }
+
+  pivots.forEach((pivotId, index) => {
+    const node = state.nodeById.get(pivotId);
+    const row = document.createElement("li");
+    row.className = "pivot-item";
+    const label = document.createElement("span");
+    label.className = "pivot-label";
+    label.textContent = `${index + 1}. ${node?.label || pivotId} (${node?.signature || pivotId})`;
+    const change = document.createElement("button");
+    change.type = "button";
+    change.dataset.pivotAction = "change";
+    change.dataset.pivotIndex = String(index);
+    change.textContent = "Change";
+    change.setAttribute("aria-label", `Change pivot ${index + 1}`);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.dataset.pivotAction = "remove";
+    remove.dataset.pivotIndex = String(index);
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove pivot ${index + 1}`);
+    change.disabled = pivotRequestInProgress;
+    remove.disabled = pivotRequestInProgress;
+    row.append(label, change, remove);
+    list.appendChild(row);
+  });
+}
+
 function communityOf(node){
   if (state.raw.mode === "wossidia") return node.group_label;
   return node.communities ? node.communities[state.algo] : null;
@@ -381,6 +545,7 @@ function applyAlgorithm(algo){
   state.algo = algo;
   state.hiddenComms = new Set();
   state.selected = null;
+  updateDetailPivotButton(null);
   document.getElementById("detail").innerHTML =
     '<div id="detail-empty">Click or search a keyword for details.</div>';
 
@@ -562,10 +727,11 @@ function renderGraph(){
   nodeLayer.selectAll("g.node").data(state.nodes, d => d.id).join(enter => {
     const gEnter = enter.append("g")
       .attr("class", d => "node" + (d.cross_region ? " cross" : "") +
-        (d.is_pivot ? ` pivot pivot-${d.pivot_number === 1 ? "one" : "two"}` : "") +
+        (d.is_pivot ? " pivot" : "") +
         (d.is_shared ? " shared" : "") +
         ((communityOf(d) === null || communityOf(d) === undefined) ? " unclustered" : "") +
         (state.selected?.id === d.id ? " selected" : ""))
+      .style("--pivot-color", d => d.is_pivot ? pivotColor(d.pivot_number) : null)
       .attr("transform", d => `translate(${d.x},${d.y})`);
     gEnter.append("path")
       .attr("d", d => d.is_relationship
@@ -630,6 +796,7 @@ function hideTooltip(){ tooltip.style("display", "none"); }
 
 function selectNode(d){
   state.selected = d;
+  updateDetailPivotButton(d);
   const neighborIds = new Set([d.id]);
   const relationshipIds = new Set();
   const projectedLinks = [];
@@ -681,6 +848,7 @@ function selectNode(d){
 
 function resetHighlight(){
   state.selected = null;
+  updateDetailPivotButton(null);
   projectedLinkLayer.selectAll("*").remove();
   document.getElementById("detail-title").textContent = "Node detail";
   applyFade();
@@ -745,10 +913,10 @@ function renderDetail(d, neighborCount){
       ${d.signature ? `<div class="row"><b>Signature:</b> ${escapeHtml(d.signature)}</div>` : ""}
       ${collection ? `<div class="row"><b>Collection:</b> ${escapeHtml(collection)}</div>` : ""}
       ${d.is_pivot ? `<div class="row"><b>Pivot:</b> ${d.pivot_number}</div>` : ""}
-      ${d.is_shared ? '<div class="row"><b>Shared context:</b> This node is in both pivot neighborhoods.</div>' : ""}
+      ${d.is_shared ? '<div class="row"><b>Shared context:</b> This node is in multiple pivot neighborhoods.</div>' : ""}
       <div class="row"><b>Degree:</b> ${d.degree}</div>
       ${d.is_pivot ? `<div class="row"><b>Co-occurrence pivot:</b> ${d.pivot_number}</div>` : ""}
-      ${d.is_shared ? '<div class="row"><b>Shared:</b> This node is in both pivot neighborhoods.</div>' : ""}
+      ${d.is_shared ? '<div class="row"><b>Shared:</b> This node is in multiple pivot neighborhoods.</div>' : ""}
       ${relationshipsHtml ? `<details class="relationship-list"><summary>Relationships (${relationships.length})</summary>${relationshipsHtml}</details>` : ""}
       ${attributes}
     `;
@@ -773,6 +941,7 @@ function renderDetail(d, neighborCount){
 }
 
 function renderEdgeDetail(edge){
+  updateDetailPivotButton(null);
   document.getElementById("detail-title").textContent = "Hyperedge detail";
   const typeInfo = EDGE_TYPE_INFO[edge.edge_type];
   const attributes = Object.entries(edge.attributes || {})
@@ -824,12 +993,194 @@ function buildTopKeywords(list){
   });
 }
 
+function setExplorerGraph(data){
+  if (data.mode !== "wossidia") throw new Error("This graph cannot be set to WossiDiA nodes.");
+  delete ALL_DATA[state.dataset];
+  ALL_DATA[data.dataset] = data;
+  const datasetSelect = document.getElementById("dataset-select");
+  const option = document.createElement("option");
+  option.value = data.dataset;
+  option.textContent = data.dataset;
+  datasetSelect.replaceChildren(option);
+  const pivotLabels = (data.pivot_ids || [])
+    .map(id => data.nodes.find(node => node.id === id)?.label || id);
+  document.querySelector("header h1").textContent = data.cooccurrence
+    ? `Co-occurrence graph: ${pivotLabels.join(", ")}`
+    : data.pivot_id === null
+      ? "WossiDiA graph (no pivots)"
+      : `WossiDiA graph around ${data.pivot_id}`;
+  document.getElementById("search").value = "";
+  editingPivotIndex = null;
+  loadDataset(data.dataset);
+
+  const pivot = state.nodeById.get(data.pivot_id);
+  if (!data.cooccurrence && pivot) {
+    selectNode(pivot);
+  }
+  document.getElementById("reset-view").click();
+  return {
+    nodes: data.nodes.filter(node => !node.is_relationship).length,
+    relationships: data.nodes.filter(node => node.is_relationship).length,
+  };
+}
+
+async function requestPivotAction(action, node, pivotIndex = null){
+  const input = document.getElementById("pivot-input");
+  const status = document.getElementById("pivot-status");
+  const pivots = activePivotIds();
+  const depth = action === "set" || action === "add"
+    ? Number(document.getElementById("pivot-depth").value)
+    : (state.raw.max_depth || 1);
+  const payload = { action, max_depth: depth };
+
+  if (action === "set" || action === "add" || action === "change") {
+    if (!node) {
+      status.classList.add("error");
+      status.textContent = "Enter a node ID or signature.";
+      return;
+    }
+    payload.node = node;
+  }
+  if (action === "add") {
+    if (!pivots.length) {
+      status.classList.add("error");
+      status.textContent = "Set a pivot before adding another.";
+      return;
+    }
+    payload.pivots = pivots;
+  }
+  if (action === "change" || action === "remove") {
+    if (pivotIndex === null || pivotIndex < 0 || pivotIndex >= pivots.length) return;
+    payload.pivots = pivots;
+    payload.pivot_index = pivotIndex;
+  }
+
+  pivotRequestInProgress = true;
+  updatePivotControls();
+  renderPivotList();
+  status.classList.remove("error");
+  status.textContent =
+    action === "add" ? "Loading the new pivot and its neighborhood..." :
+    action === "change" ? "Updating pivot and graph..." :
+    action === "remove" ? "Removing pivot from graph..." :
+    "Loading graph...";
+  try {
+    const response = await fetch("/api/subgraph", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    const counts = setExplorerGraph(data);
+    input.value = "";
+    if (action === "remove") {
+      status.textContent = data.pivot_id === null
+        ? "All pivots removed. Set a pivot to display a graph."
+        : data.cooccurrence
+          ? `Removed pivot. Remaining pivots: ${data.pivot_ids.join(", ")}.`
+          : `Removed pivot. Graph now shows pivot ${data.pivot_id}.`;
+    } else if (action === "change") {
+      status.textContent = data.cooccurrence
+        ? `Updated pivots ${data.pivot_ids.join(" and ")}.`
+        : `Updated pivot to ${data.pivot_id}.`;
+    } else if (action === "add") {
+      status.textContent =
+        `Added pivot. Graph now shows ${data.pivot_ids.length} pivots: ` +
+        `${data.pivot_ids.join(", ")}.`;
+    } else if (data.cooccurrence) {
+      status.textContent =
+        `Co-occurrence set for pivots ${data.pivot_ids.join(", ")}: ` +
+        `${counts.nodes} nodes, ${counts.relationships} relationships.`;
+    } else {
+      status.textContent = data.pivot_id === null
+        ? "No pivots set."
+        : `Graph set to ${data.pivot_id}: ${counts.nodes} nodes, ` +
+          `${counts.relationships} relationships.`;
+    }
+  } catch (error) {
+    status.classList.add("error");
+    status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    pivotRequestInProgress = false;
+    updatePivotControls();
+    renderPivotList();
+  }
+}
+
+document.getElementById("pivot-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const action = event.submitter?.value || "set";
+  const pivotIndex = action === "change" ? editingPivotIndex : null;
+  if (action === "change" && pivotIndex === null) return;
+  void requestPivotAction(action, document.getElementById("pivot-input").value.trim(), pivotIndex);
+});
+
+document.getElementById("pivot-list").addEventListener("click", event => {
+  const button = event.target.closest("button[data-pivot-action]");
+  if (!button || pivotRequestInProgress) return;
+  const index = Number(button.dataset.pivotIndex);
+  if (button.dataset.pivotAction === "remove") {
+    void requestPivotAction("remove", "", index);
+    return;
+  }
+
+  editingPivotIndex = index;
+  const pivotId = activePivotIds()[index];
+  const pivot = state.nodeById.get(pivotId);
+  const input = document.getElementById("pivot-input");
+  input.value = pivot?.signature || String(pivotId);
+  document.getElementById("pivot-status").textContent =
+    `Enter a replacement for pivot ${index + 1}, then select Apply.`;
+  updatePivotControls();
+  input.focus();
+  input.select();
+});
+
+document.getElementById("cancel-pivot-edit").addEventListener("click", () => {
+  editingPivotIndex = null;
+  document.getElementById("pivot-input").value = "";
+  document.getElementById("pivot-status").textContent = "";
+  document.getElementById("pivot-status").classList.remove("error");
+  updatePivotControls();
+});
+
+document.getElementById("detail-add-pivot").addEventListener("click", () => {
+  const node = state.selected;
+  if (!node || node.is_relationship || activePivotIds().includes(node.id)) return;
+  void requestPivotAction("add", String(node.id));
+});
+
+function searchMatch(query){
+  const q = query.trim().toLowerCase();
+  return q ? state.nodes.find(node =>
+    [node.label, node.id, node.signature].some(value =>
+      value != null && String(value).toLowerCase().includes(q)
+    )
+  ) : null;
+}
+
 document.getElementById("search").addEventListener("input", (ev) => {
-  const q = ev.target.value.trim().toLowerCase();
-  if (!q){ resetHighlight(); return; }
-  const match = state.nodes.find(n => n.label.toLowerCase().includes(q));
+  const match = searchMatch(ev.target.value);
   if (match) selectNode(match);
   else resetHighlight();
+});
+
+document.getElementById("search").addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter") return;
+  const match = searchMatch(ev.target.value);
+  if (!match) return;
+  ev.preventDefault();
+  const nodePath = nodeLayer.selectAll("g.node")
+    .filter(node => node.id === match.id)
+    .select("path")
+    .node();
+  if (nodePath) {
+    nodePath.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  } else {
+    selectNode(match);
+  }
+  centerOnNode(match);
 });
 
 document.getElementById("algo-select").addEventListener("change", (ev) => {

@@ -9,7 +9,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from wossipy import Subgraph, WossiClient
+from wossipy import WossiClient
+from wossipy.subgraph import _combine_subgraphs
 
 
 def _resolve_pivot(client: WossiClient, value: str) -> int:
@@ -23,59 +24,6 @@ def _resolve_pivot(client: WossiClient, value: str) -> int:
                 f"node lookup for signature {value!r} did not return a valid ID"
             )
         return pivot_id
-
-
-def _combine_subgraphs(
-    first: Subgraph,
-    second: Subgraph,
-    *,
-    max_depth: int,
-) -> Subgraph:
-    nodes = {
-        node["id"]: node
-        for node in (*first.nodes, *second.nodes)
-        if isinstance(node.get("id"), int) and not isinstance(node.get("id"), bool)
-    }
-    edges = {
-        edge["id"]: edge
-        for edge in (*first.edges, *second.edges)
-        if isinstance(edge.get("id"), int) and not isinstance(edge.get("id"), bool)
-    }
-    return Subgraph(
-        pivot_id=first.pivot_id,
-        path=f"{first.path} + {second.path}",
-        nodes=tuple(nodes.values()),
-        edges=tuple(edges.values()),
-        metadata={
-            "max_depth": max_depth,
-            "cooccurrence": True,
-            "pivot_ids": [first.pivot_id, second.pivot_id],
-            "first_node_ids": [
-                node["id"]
-                for node in first.nodes
-                if isinstance(node.get("id"), int)
-                and not isinstance(node.get("id"), bool)
-            ],
-            "second_node_ids": [
-                node["id"]
-                for node in second.nodes
-                if isinstance(node.get("id"), int)
-                and not isinstance(node.get("id"), bool)
-            ],
-            "first_edge_ids": [
-                edge["id"]
-                for edge in first.edges
-                if isinstance(edge.get("id"), int)
-                and not isinstance(edge.get("id"), bool)
-            ],
-            "second_edge_ids": [
-                edge["id"]
-                for edge in second.edges
-                if isinstance(edge.get("id"), int)
-                and not isinstance(edge.get("id"), bool)
-            ],
-        },
-    )
 
 
 def main() -> int:
@@ -126,8 +74,7 @@ def main() -> int:
                 second_pivot_id, args.edge_type, max_depth=args.max_depth
             )
             subgraph = _combine_subgraphs(
-                first_subgraph,
-                second_subgraph,
+                [first_subgraph, second_subgraph],
                 max_depth=args.max_depth,
             )
         else:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 import networkx as nx
 
@@ -99,3 +100,54 @@ class Subgraph:
         from .html_export import write_subgraph_html
 
         return write_subgraph_html(self, output_path, title=title)
+
+
+def _combine_subgraphs(
+    subgraphs: Sequence[Subgraph],
+    *,
+    max_depth: int,
+) -> Subgraph:
+    if len(subgraphs) < 2:
+        raise ValueError("At least two subgraphs are required")
+
+    nodes = {
+        node["id"]: node
+        for subgraph in subgraphs
+        for node in subgraph.nodes
+        if isinstance(node.get("id"), int) and not isinstance(node.get("id"), bool)
+    }
+    edges = {
+        edge["id"]: edge
+        for subgraph in subgraphs
+        for edge in subgraph.edges
+        if isinstance(edge.get("id"), int) and not isinstance(edge.get("id"), bool)
+    }
+    return Subgraph(
+        pivot_id=subgraphs[0].pivot_id,
+        path=" + ".join(subgraph.path for subgraph in subgraphs),
+        nodes=tuple(nodes.values()),
+        edges=tuple(edges.values()),
+        metadata={
+            "max_depth": max_depth,
+            "cooccurrence": True,
+            "pivot_ids": [subgraph.pivot_id for subgraph in subgraphs],
+            "neighborhood_node_ids": [
+                [
+                    node["id"]
+                    for node in subgraph.nodes
+                    if isinstance(node.get("id"), int)
+                    and not isinstance(node.get("id"), bool)
+                ]
+                for subgraph in subgraphs
+            ],
+            "neighborhood_edge_ids": [
+                [
+                    edge["id"]
+                    for edge in subgraph.edges
+                    if isinstance(edge.get("id"), int)
+                    and not isinstance(edge.get("id"), bool)
+                ]
+                for subgraph in subgraphs
+            ],
+        },
+    )
