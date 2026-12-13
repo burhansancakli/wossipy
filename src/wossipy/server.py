@@ -9,7 +9,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .client import WossiClient
-from .html_export import _explorer_data, _render_subgraph_html
+from .html_export import (
+    _explorer_data,
+    _render_explorer_data_html,
+    _render_subgraph_html,
+)
 from .subgraph import Subgraph, _combine_subgraphs
 
 MAX_INTERACTIVE_DEPTH = 3
@@ -209,7 +213,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Serve an interactive WossiDiA graph explorer on localhost."
     )
-    parser.add_argument("pivot", help="PowerGraph ID or WossiDiA signature")
+    parser.add_argument(
+        "pivot",
+        nargs="?",
+        help="PowerGraph ID or WossiDiA signature (omit to start with an empty graph)",
+    )
     parser.add_argument(
         "--max-depth",
         type=int,
@@ -226,14 +234,20 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         client = WossiClient()
-        pivot_id = _resolve_pivot(client, args.pivot)
-        subgraph = client.get_incident_subgraph(
-            pivot_id, max_depth=args.max_depth
-        )
-        page = _render_subgraph_html(
-            subgraph,
-            server_enabled=True,
-        )
+        if args.pivot is None:
+            page = _render_explorer_data_html(
+                _empty_graph_data(args.max_depth),
+                server_enabled=True,
+            )
+        else:
+            pivot_id = _resolve_pivot(client, args.pivot)
+            subgraph = client.get_incident_subgraph(
+                pivot_id, max_depth=args.max_depth
+            )
+            page = _render_subgraph_html(
+                subgraph,
+                server_enabled=True,
+            )
     except (RuntimeError, ValueError) as exc:
         parser.exit(1, f"wossipy error: {exc}\n")
 

@@ -1,12 +1,15 @@
+import io
 import json
 import threading
 import unittest
+from contextlib import redirect_stdout
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from unittest.mock import Mock, patch
 
-from wossipy.html_export import _render_subgraph_html
-from wossipy.server import _make_handler
+from wossipy.html_export import _render_explorer_data_html, _render_subgraph_html
+from wossipy.server import _empty_graph_data, _make_handler, main
 from wossipy.subgraph import Subgraph
 
 
@@ -83,6 +86,35 @@ class ExplorerServerTests(unittest.TestCase):
         self.assertNotIn("__DATA__", live_page)
         self.assertNotIn("__SERVER_MODE__", live_page)
         self.assertIn("const SERVER_MODE = false;", static_page)
+
+    def test_server_render_supports_an_empty_start(self):
+        page = _render_explorer_data_html(
+            _empty_graph_data(2),
+            server_enabled=True,
+        )
+
+        self.assertIn("WossiDiA graph (no pivots)", page)
+        self.assertIn('"pivot_id": null', page)
+        self.assertIn('"max_depth": 2', page)
+        self.assertIn("const SERVER_MODE = true;", page)
+
+    def test_main_starts_without_an_initial_pivot(self):
+        fake_server = Mock()
+        with patch("wossipy.server.WossiClient") as client_factory:
+            with patch(
+                "wossipy.server.ThreadingHTTPServer",
+                return_value=fake_server,
+            ) as server_factory:
+                with redirect_stdout(io.StringIO()):
+                    result = main(["--max-depth", "2", "--port", "8766"])
+
+        self.assertEqual(result, 0)
+        client_factory.assert_called_once_with()
+        client_factory.return_value.get_incident_subgraph.assert_not_called()
+        server_factory.assert_called_once()
+        self.assertEqual(server_factory.call_args.args[0], ("127.0.0.1", 8766))
+        fake_server.serve_forever.assert_called_once_with()
+        fake_server.server_close.assert_called_once_with()
 
     def test_fetches_signature_neighborhood(self):
         request = Request(

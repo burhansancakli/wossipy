@@ -229,7 +229,19 @@ def _render_subgraph_html(
     title: str | None = None,
     server_enabled: bool = False,
 ) -> str:
-    data = _explorer_data(subgraph)
+    return _render_explorer_data_html(
+        _explorer_data(subgraph),
+        title=title,
+        server_enabled=server_enabled,
+    )
+
+
+def _render_explorer_data_html(
+    data: dict[str, Any],
+    *,
+    title: str | None = None,
+    server_enabled: bool = False,
+) -> str:
     data_json = json.dumps({data["dataset"]: data}, ensure_ascii=False)
     data_json = (
         data_json.replace("&", "\\u0026")
@@ -251,8 +263,10 @@ def _render_subgraph_html(
         page_title = (
             f"Co-occurrence graph: {', '.join(pivot_names)}"
         )
+    elif data["pivot_id"] is None:
+        page_title = "WossiDiA graph (no pivots)"
     else:
-        page_title = f"WossiDiA graph around {subgraph.pivot_id}"
+        page_title = f"WossiDiA graph around {data['pivot_id']}"
     template = files("wossipy").joinpath("explorer.html").read_text(encoding="utf-8")
     return (
         template.replace("__DATA__", data_json)
