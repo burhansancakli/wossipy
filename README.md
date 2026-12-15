@@ -186,3 +186,31 @@ python show_subgraph.py 120000001 \
   --edge-type abbrev_lit \
   --edge-type ref_dir \
   --edge-type lit_abbrev
+
+### Graph als PNG speichern
+
+Mit **Download PNG** in der Kopfzeile speicherst du den aktuellen
+Ausschnitt inklusive Zoom, Filter und Auswahl als `wossipy-graph.png`.
+Ohne Knoten bleibt der Button deaktiviert. Seitenleisten und Bedienelemente
+erscheinen nicht im Bild.
+
+Im Servermodus sendet der Browser die Graphfläche als RGBA-Pixel an
+`POST /api/screenshot`. Python kodiert sie mit der Standardbibliothek
+(`struct`, `zlib`) im Speicher. Neu erzeugte statische HTML-Dateien verwenden
+dafür die Canvas-API des Browsers. D3 wird wie bisher vom CDN geladen.
+Grenzen sind 12 Millionen Pixel und 16.384 Pixel pro Seite bei einem
+Bildpixel pro CSS-Pixel.
+
+### Interaktiven Graphen als HTML speichern
+
+**Download HTML** speichert den aktuellen Datensatz als
+`wossipy-graph.html`. Die Datei enthält auch ausgeblendete Knoten,
+Kanten und deren Attribute. Filter entfernen keine Daten aus der Datei.
+Bei einem leeren Graphen sind beide Downloads deaktiviert.
+
+Öffne die Datei im Browser. Positionen, Zoom, Bildmitte, Filter,
+Suchtext und Knotenauswahl bleiben erhalten. Du kannst den Graphen
+weiter untersuchen und erneut als HTML oder PNG speichern.
+Pivot-Änderungen sind deaktiviert. Ein Python-Server ist nicht erforderlich.
+D3 wird weiterhin über cdnjs geladen und benötigt ohne Browser-Cache
+eine Internetverbindung.

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import struct
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
@@ -104,6 +106,25 @@ def _empty_graph_data(max_depth: int) -> dict[str, Any]:
     }
 
 
+def _encode_png(width: int, height: int, rgba: bytes) -> bytes:
+    """Encode validated RGBA8 rows with PNG filter type zero."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(data, zlib.crc32(kind))))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    compressor = zlib.compressobj(level=3)
+    pixels = memoryview(rgba)
+    stride = width * 4
+    compressed = bytearray()
+    for start in range(0, len(rgba), stride):
+        compressed.extend(compressor.compress(b"\x00"))
+        compressed.extend(compressor.compress(pixels[start:start + stride]))
+    compressed.extend(compressor.flush())
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", compressed) + chunk(b"IEND", b""))
+
+
 def _make_handler(
     client: WossiClient,
     page: str,
@@ -128,7 +149,29 @@ def _make_handler(
                 return
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
 
+        def _screenshot(self) -> None:
+            try:
+                width = int(self.headers.get("X-Width", "0"))
+                height = int(self.headers.get("X-Height", "0"))
+                size = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"error": "Invalid dimensions or length"})
+                return
+            if (self.headers.get_content_type() != "application/octet-stream"
+                    or not 1 <= width <= 16384 or not 1 <= height <= 16384
+                    or width * height > 12_000_000 or size != width * height * 4):
+                self._send_json(400, {"error": "Invalid RGBA image"})
+                return
+            pixels = self.rfile.read(size)
+            if len(pixels) != size:
+                self._send_json(400, {"error": "Incomplete image"})
+                return
+            self._send(200, _encode_png(width, height, pixels), "image/png")
+
         def do_POST(self) -> None:
+            if urlsplit(self.path).path == "/api/screenshot":
+                self._screenshot()
+                return
             if urlsplit(self.path).path != "/api/subgraph":
                 self._send_json(404, {"error": "Not found"})
                 return

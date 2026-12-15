@@ -2,6 +2,7 @@ import io
 import json
 import threading
 import unittest
+import zlib
 from contextlib import redirect_stdout
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
@@ -70,6 +71,20 @@ class ExplorerServerTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join()
 
+    def test_screenshot(self):
+        pixels = bytes(range(16))
+        headers = {"Content-Type": "application/octet-stream", "X-Width": "2", "X-Height": "2"}
+        url = self.base_url + "/api/screenshot"
+        with urlopen(Request(url, pixels, headers)) as response:
+            self.assertEqual(response.headers["Content-Type"], "image/png")
+            png = response.read()
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(zlib.decompress(png[41:]), b"\0" + pixels[:8] + b"\0" + pixels[8:])
+        for width in ("0", "3", "invalid", "16385"):
+            with self.assertRaises(HTTPError) as error:
+                urlopen(Request(url, pixels, {**headers, "X-Width": width}))
+            self.assertEqual(error.exception.code, 400)
+
     def test_serves_explorer_page(self):
         with urlopen(self.base_url) as response:
             self.assertEqual(response.status, 200)
@@ -86,6 +101,26 @@ class ExplorerServerTests(unittest.TestCase):
         self.assertNotIn("__DATA__", live_page)
         self.assertNotIn("__SERVER_MODE__", live_page)
         self.assertIn("const SERVER_MODE = false;", static_page)
+
+    def test_html_download_doctype(self):
+        graph = self.client.get_incident_subgraph(42, max_depth=1)
+        page = _render_subgraph_html(graph, server_enabled=True)
+        # Decode the JS string used as the first Blob part, including escapes.
+        prefix = page.split("saveFile(new Blob([", 1)[1].split(", page.outerHTML", 1)[0]
+        self.assertEqual(json.loads(prefix), "<!DOCTYPE html>\n")
+
+    def test_download_controls_and_embedded_data(self):
+        graph = self.client.get_incident_subgraph(42, max_depth=1)
+        label = "line one\nline two\\n</script><script>alert(1)</script> & Ä"
+        graph.nodes[0]["attributes"]["word"] = label
+        for live in (True, False):
+            page = _render_subgraph_html(graph, server_enabled=live)
+            self.assertIn('id="download-html" type="button" disabled', page)
+            self.assertIn('id="download-png" type="button" disabled', page)
+            data = page.split('<script id="graph-data" type="application/json">')[1]
+            datasets = json.loads(data.split("</script>")[0])
+            self.assertEqual(len(datasets), 1)
+            self.assertEqual(next(iter(datasets.values()))["nodes"][0]["label"], label)
 
     def test_server_render_supports_an_empty_start(self):
         page = _render_explorer_data_html(

@@ -133,9 +133,20 @@
 
   #hint{position:absolute;bottom:14px;left:14px;font-size:10.5px;color:var(--text-soft);
     background:rgba(20,23,31,.75);padding:6px 10px;border-radius:4px;letter-spacing:.02em;}
-  #reset-view{position:absolute;bottom:14px;right:14px;background:var(--panel);color:var(--parchment-dim);
+  #reset-view{bottom:14px;}
+  #downloads{display:flex;flex-wrap:wrap;gap:6px;}
+  #downloads button{color:var(--gold);}
+  @media(max-width:800px){
+    #downloads{order:-1;flex-basis:100%;}
+    #app,#app.wossidia{grid-template-columns:22% 56% 22%;}
+    header{min-width:0;gap:8px;}
+    header h1{white-space:normal;overflow-wrap:anywhere;}
+  }
+  #downloads button:disabled{opacity:.5;cursor:default;}
+  #reset-view{position:absolute;right:14px;}
+  #reset-view,#downloads button{background:var(--panel);color:var(--parchment-dim);
     border:1px solid var(--line);padding:6px 12px;border-radius:4px;font-size:11.5px;cursor:pointer;}
-  #reset-view:hover{border-color:var(--gold);color:var(--gold);}
+  #reset-view:hover,#downloads button:enabled:hover{border-color:var(--gold);color:var(--gold);}
 </style>
 </head>
 <body>
@@ -160,6 +171,10 @@
         <option value="only">Only hyperedges</option>
         <option value="hide">Hide hyperedges</option>
       </select>
+    </div>
+    <div id="downloads">
+      <button id="download-png" type="button" disabled>Download PNG</button>
+      <button id="download-html" type="button" disabled>Download HTML</button>
     </div>
     <div class="stats">
       <div class="stat"><b id="stat-q">-</b><span>Modularity Q</span></div>
@@ -210,9 +225,18 @@
   </aside>
 </div>
 
+<script id="graph-data" type="application/json">__DATA__</script>
+<script id="graph-view" type="application/json">null</script>
+<script id="graph-mode">const SERVER_MODE = __SERVER_MODE__;</script>
 <script>
-const ALL_DATA = __DATA__;
-const SERVER_MODE = __SERVER_MODE__;
+const ALL_DATA = JSON.parse(document.getElementById("graph-data").textContent);
+const savedView = JSON.parse(document.getElementById("graph-view").textContent);
+// Keep an uninitialised explorer, without rendered nodes or previous datasets.
+const template = document.documentElement.cloneNode(true);
+template.querySelector("#graph-data").textContent = "";
+template.querySelector("#graph-view").textContent = "";
+template.querySelector("#graph-mode").textContent = "const SERVER_MODE = false;";
+
 if (Object.values(ALL_DATA).some(d => d.mode === "wossidia")) {
   document.getElementById("app").classList.add("wossidia");
   document.getElementById("algo-group").hidden = true;
@@ -295,6 +319,104 @@ const projectedLinkLayer = g.append("g").attr("class", "projected-links");
 const nodeLayer = g.append("g").attr("class", "nodes");
 const tooltip = d3.select("#tooltip");
 const canvasWrap = document.getElementById("canvas-wrap");
+
+const download = document.getElementById("download-png");
+
+const downloadHtml = document.getElementById("download-html");
+
+function saveFile(blob, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+function scriptJson(value) {
+  // Script contents are raw text in HTML, even for application/json.
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+downloadHtml.addEventListener("click", () => {
+  if (!state.nodes.length) return;
+  const page = template.cloneNode(true);
+  const title = document.querySelector("header h1").textContent;
+  page.querySelector("title").textContent = title;
+  page.querySelector("header h1").textContent = title;
+  page.querySelector("#graph-data").textContent = scriptJson({[state.dataset]: state.raw});
+  page.querySelector("#graph-view").textContent = scriptJson({
+    positions: state.nodes.map(n => [n.x, n.y]),
+    zoom: d3.zoomTransform(svg.node()),
+    width: svg.node().clientWidth, height: svg.node().clientHeight,
+    algo: state.algo, hidden: [...state.hiddenComms],
+    filter: state.hyperedgeFilter, selected: state.selected?.id,
+    search: document.getElementById("search").value
+  });
+  saveFile(new Blob(["<!DOCTYPE html>\n", page.outerHTML], {type: "text/html;charset=utf-8"}),
+           "wossipy-graph.html");
+});
+
+async function graphPng() {
+  const width = svg.node().clientWidth, height = svg.node().clientHeight;
+  if (!width || !height || width * height > 12000000 || Math.max(width, height) > 16384)
+    throw new Error("Resize the graph area and try again.");
+
+  // Freeze the current positions, zoom transform, filters and selection.
+  const snapshot = svg.node().cloneNode(true);
+  snapshot.setAttribute("width", width);
+  snapshot.setAttribute("height", height);
+  snapshot.style.fontFamily = getComputedStyle(canvasWrap).fontFamily;
+  const style = document.createElementNS(snapshot.namespaceURI, "style");
+  style.textContent = document.querySelector("style").textContent;
+  snapshot.prepend(style);
+  const source = new Blob([new XMLSerializer().serializeToString(snapshot)],
+                          {type: "image/svg+xml;charset=utf-8"});
+  const image = new Image();
+  image.src = URL.createObjectURL(source);
+  try {
+    await image.decode();
+  } finally {
+    URL.revokeObjectURL(image.src);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  // Match the farthest-corner ellipse of #canvas-wrap.
+  ctx.save();
+  ctx.scale(width, height);
+  const bg = ctx.createRadialGradient(.5, .4, 0, .5, .4, Math.SQRT1_2);
+  bg.addColorStop(0, "#1a1e28");
+  bg.addColorStop(.72, getComputedStyle(canvasWrap).getPropertyValue("--ink").trim());
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 1, 1);
+  ctx.restore();
+  ctx.drawImage(image, 0, 0);
+
+  if (!SERVER_MODE) return new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  const response = await fetch("/api/screenshot", {
+    method: "POST",
+    headers: {"Content-Type": "application/octet-stream",
+              "X-Width": width, "X-Height": height},
+    body: ctx.getImageData(0, 0, width, height).data
+  });
+  if (!response.ok) throw new Error("The server could not create the PNG.");
+  return response.blob();
+}
+
+download.addEventListener("click", async () => {
+  download.disabled = true;
+  try {
+    const png = await graphPng();
+    if (!png) throw new Error("PNG encoding failed.");
+    saveFile(png, "wossipy-graph.png");
+  } catch (error) {
+    alert("Screenshot failed. " + error.message);
+  } finally {
+    download.disabled = !state.nodes.length;
+  }
+});
 
 const zoomBehavior = d3.zoom()
   .scaleExtent([0.1, 8])
@@ -426,7 +548,18 @@ function loadDataset(name){
   const maxDeg = d3.max(state.nodes, n => n.degree) || 1;
   currentRadiusScale = d3.scaleSqrt().domain([0, maxDeg]).range([4, 36]);
 
-  computeStaticLayout(state.nodes, state.links, w, h);
+  if (savedView) {
+    state.nodes.forEach((node, i) => {
+      [node.x, node.y] = savedView.positions[i];
+    });
+    for (const edge of state.links) {
+      edge.source = state.nodeById.get(edge.source);
+      edge.target = state.nodeById.get(edge.target);
+    }
+    state.algo = document.getElementById("algo-select").value = savedView.algo;
+  } else {
+    computeStaticLayout(state.nodes, state.links, w, h);
+  }
   buildTopKeywords(d.top_keywords_overall || []);
   applyAlgorithm(state.algo);
 }
@@ -699,6 +832,8 @@ function isFilteredLink(link){
 }
 
 function renderGraph(){
+  downloadHtml.disabled = !state.nodes.length;
+  download.disabled = !state.nodes.length;
   linkLayer.selectAll("*").remove();
   projectedLinkLayer.selectAll("*").remove();
   nodeLayer.selectAll("*").remove();
@@ -1025,6 +1160,7 @@ function setExplorerGraph(data){
 }
 
 async function requestPivotAction(action, node, pivotIndex = null){
+  if (!SERVER_MODE) return;
   const input = document.getElementById("pivot-input");
   const status = document.getElementById("pivot-status");
   const pivots = activePivotIds();
@@ -1206,6 +1342,19 @@ window.addEventListener("resize", () => {
 });
 
 loadDataset(Object.keys(ALL_DATA)[0]);
+if (savedView) {
+  state.hiddenComms = new Set(savedView.hidden);
+  state.hyperedgeFilter = document.getElementById("hyperedge-filter").value = savedView.filter;
+  document.getElementById("search").value = savedView.search;
+  updateLegendVisibility();
+  const selected = state.nodeById.get(savedView.selected);
+  if (selected) selectNode(selected);
+  else applyFade();
+  const {x, y, k} = savedView.zoom;
+  const dx = (svg.node().clientWidth - savedView.width) / 2;
+  const dy = (svg.node().clientHeight - savedView.height) / 2;
+  svg.call(zoomBehavior.transform, d3.zoomIdentity.translate(x + dx, y + dy).scale(k));
+}
 </script>
 </body>
 </html>
