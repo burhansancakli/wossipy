@@ -222,6 +222,16 @@ def _make_handler(
         def do_GET(self) -> None:
             url = urlsplit(self.path)
             query = parse_qs(url.query, keep_blank_values=True)
+            if url.path == "/api/search":
+                try:
+                    node = client.search_first(query.get("q", [""])[0])
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                except RuntimeError:
+                    self._send_json(502, {"error": "WossiDiA search failed."})
+                else:
+                    self._send_json(200, {"result": node})
+                return
             if url.path == "/embed.js":
                 self._embed = True
                 # One browser module with exactly the explorer's layout functions.

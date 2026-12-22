@@ -63,11 +63,24 @@
     border:1px solid var(--line);padding:4px 6px;border-radius:4px;font:inherit;font-size:10px;cursor:pointer;}
   .pivot-item button:hover{border-color:var(--gold);color:var(--gold);}
   .pivot-item button:disabled{opacity:.5;cursor:wait;}
-  #pivot-controls{display:grid;grid-template-columns:minmax(0,1fr) 82px;gap:5px;}
-  #pivot-input{min-width:0;background:var(--panel);color:var(--parchment);
-    border:1px solid var(--line);padding:7px;border-radius:4px;font:inherit;font-size:12px;}
+  #pivot-controls{display:grid;gap:5px;}
+  #archive-form #search{margin:0;}
   #pivot-depth,#set-pivot-submit,#add-pivot-submit,#cancel-pivot-edit{background:var(--panel);color:var(--parchment-dim);
     border:1px solid var(--line);padding:6px;border-radius:4px;font:inherit;font-size:11px;}
+  #archive-form{margin-bottom:14px;border-bottom:1px solid var(--line);padding-bottom:12px;}
+  #archive-form .side-title{display:block;}
+  .archive-row{display:flex;gap:5px;}
+  .archive-row input,.archive-row select,.archive-row button{background:var(--panel);color:var(--parchment);
+    border:1px solid var(--line);padding:7px;border-radius:4px;font:inherit;font-size:12px;}
+  .archive-row input{min-width:0;flex:1;}
+  .archive-row button{color:var(--gold);cursor:pointer;}
+  .archive-row button:hover:not(:disabled){border-color:var(--gold);}
+  .archive-row button:disabled{opacity:.6;cursor:default;}
+  #archive-result{margin-top:8px;padding:8px;background:var(--ink-2);border-radius:5px;overflow-wrap:anywhere;}
+  #archive-meta,#archive-status{font-size:11px;color:var(--text-soft);line-height:1.5;}
+  #archive-meta{margin:3px 0 8px;}
+  #archive-status:not(:empty){margin-top:6px;}
+  #archive-status.error{color:#e28b75;}
   #pivot-actions{display:flex;grid-column:1/-1;gap:5px;}
   #set-pivot-submit,#add-pivot-submit,#cancel-pivot-edit{flex:1;cursor:pointer;}
   #set-pivot-submit:hover,#add-pivot-submit:hover,#cancel-pivot-edit:hover{border-color:var(--gold);color:var(--gold);}
@@ -191,14 +204,22 @@
   </header>
 
   <aside>
-    <h2 class="side-title" id="groups-title">Communities</h2>
-    <input id="search" placeholder="search a keyword (e.g. werewolf)..."/>
+    <form id="archive-form">
+      <label class="side-title" for="search">Search</label>
+      <div class="archive-row">
+        <input id="search" type="search" placeholder="Name, signature or ID" autocomplete="off"/>
+        <button type="submit" id="find-pivot" hidden>Find</button>
+      </div>
+      <div id="archive-status" role="status"></div>
+      <div id="archive-result" hidden>
+        <strong id="archive-name"></strong>
+        <div id="archive-meta"></div>
+      </div>
+    </form>
     <form id="pivot-form" hidden>
       <h2 class="side-title">Active pivots</h2>
       <ol id="pivot-list"></ol>
-      <label for="pivot-input">Enter a node ID or signature</label>
       <div id="pivot-controls">
-        <input id="pivot-input" placeholder="PowerGraph ID or signature" autocomplete="off"/>
         <select id="pivot-depth" aria-label="Neighborhood depth">
           <option value="1">Depth 1</option>
           <option value="2">Depth 2</option>
@@ -212,6 +233,7 @@
       </div>
       <div id="pivot-status" role="status" aria-live="polite"></div>
     </form>
+    <h2 class="side-title" id="groups-title">Communities</h2>
     <div id="cooccurrence-info" hidden></div>
     <div id="legend"></div>
   </aside>
@@ -255,6 +277,9 @@ if (Object.values(ALL_DATA).some(d => d.mode === "wossidia")) {
   document.getElementById("search").placeholder = "search name, ID, or signature...";
 }
 if (SERVER_MODE) {
+  document.getElementById("find-pivot").hidden = false;
+  document.getElementById("search").placeholder = "Name, signature or ID";
+  document.querySelector("#archive-form label").textContent = "Search WossiDiA";
   document.getElementById("pivot-form").hidden = false;
   document.getElementById("dataset-group").hidden = true;
 }
@@ -618,19 +643,23 @@ function updatePivotControls(){
   const setButton = document.getElementById("set-pivot-submit");
   const addButton = document.getElementById("add-pivot-submit");
   const cancelButton = document.getElementById("cancel-pivot-edit");
-  const input = document.getElementById("pivot-input");
   const depth = document.getElementById("pivot-depth");
   const pivotCount = activePivotIds().length;
   const editing = editingPivotIndex !== null;
-  setButton.textContent = editing ? "Apply" : "Set";
+  setButton.textContent = editing ? "Apply" : pivotCount ? "Set" : "Set pivot";
   setButton.value = editing ? "change" : "set";
   layoutSelect.disabled = pivotRequestInProgress;
-  setButton.disabled = pivotRequestInProgress;
+  const busy = pivotRequestInProgress || searchingArchive;
+  const activeIndex = activePivotIds().indexOf(foundId);
+  archiveQuery.disabled = busy;
+  document.getElementById("find-pivot").disabled = busy;
+  document.getElementById("archive-result").hidden = foundId === null;
+  setButton.disabled = busy || foundId === null || (editing && activeIndex >= 0 && activeIndex !== editingPivotIndex);
+  addButton.textContent = activeIndex >= 0 ? "Already active" : "Add as pivot";
   addButton.hidden = pivotCount === 0 || editing;
-  addButton.disabled = pivotRequestInProgress;
+  addButton.disabled = busy || foundId === null || activeIndex >= 0;
   cancelButton.hidden = !editing;
-  cancelButton.disabled = pivotRequestInProgress;
-  input.disabled = pivotRequestInProgress;
+  cancelButton.disabled = busy;
   depth.disabled = pivotRequestInProgress;
   updateDetailPivotButton(state.selected);
 }
@@ -1174,7 +1203,8 @@ function setExplorerGraph(data){
     : data.pivot_id === null
       ? "WossiDiA graph (no pivots)"
       : `WossiDiA graph around ${data.pivot_id}`;
-  document.getElementById("search").value = "";
+  archiveQuery.value = "";
+  clearArchiveResult();
   editingPivotIndex = null;
   loadDataset(data.dataset);
 
@@ -1216,7 +1246,8 @@ function setFocusParam(url){
 
 function restoreFocus(){
   searchEntry = false;
-  document.getElementById("search").value = "";
+  archiveQuery.value = "";
+  clearArchiveResult();
   const values = new URLSearchParams(location.search).getAll("focus");
   const value = values.length === 1 ? values[0] : "";
   // Hyperedge nodes use string IDs such as "edge:42".
@@ -1285,18 +1316,17 @@ function restorePivotUrl(){
   pendingRestoreKey = null;
   pivotRequestInProgress = false;
   editingPivotIndex = null;
-  updatePivotControls();
   renderPivotList();
   status.classList.toggle("error", !!invalid);
   status.textContent = invalid ? "Invalid pivot IDs or depth in URL. Graph unchanged." : "";
   if (desiredLayout !== layoutSelect.value) changeLayout(desiredLayout);
   restoreFocus();
+  updatePivotControls();
   writePivotUrl(false);
 }
 
 async function requestPivotAction(action, node, pivotIndex = null, restore = null){
   if (!SERVER_MODE) return;
-  const input = document.getElementById("pivot-input");
   const status = document.getElementById("pivot-status");
   const pivots = activePivotIds();
   const depths = activePivotDepths();
@@ -1359,7 +1389,6 @@ async function requestPivotAction(action, node, pivotIndex = null, restore = nul
     const counts = setExplorerGraph(data);
     if (restore) restoreFocus();
     writePivotUrl(!restore);
-    input.value = "";
     if (action === "remove") {
       status.textContent = data.pivot_id === null
         ? "All pivots removed. Set a pivot to display a graph."
@@ -1399,17 +1428,87 @@ async function requestPivotAction(action, node, pivotIndex = null, restore = nul
   }
 }
 
+const archiveQuery = document.getElementById("search");
+const archiveStatus = document.getElementById("archive-status");
+let foundId = null;
+let searchingArchive = false;
+
+function clearArchiveResult(){
+  foundId = null;
+  archiveStatus.textContent = "";
+  archiveStatus.classList.remove("error");
+  document.getElementById("archive-result").hidden = true;
+}
+
+function showArchiveNode(node){
+  foundId = node.id;
+  const attrs = node.attributes || {};
+  const label = node.label || attrs.word || attrs.name || attrs.title || attrs.lemma || node.signature || node.id;
+  document.getElementById("archive-name").textContent = label;
+  const type = typeof node.type === "object" ? Object.values(node.type || {}).join(", ") : node.type;
+  document.getElementById("archive-meta").textContent =
+    [type || node.group_label, node.id, node.signature].filter(v => v != null && v !== "").join(" · ");
+  archiveStatus.textContent = "";
+}
+
+document.getElementById("archive-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const query = archiveQuery.value.trim();
+  if (!query || searchingArchive || pivotRequestInProgress) return;
+  const match = searchMatch(query);
+  if (!SERVER_MODE) {
+    if (match) {
+      focusFromUser(match);
+      centerOnNode(match);
+    }
+    return;
+  }
+  clearArchiveResult();
+  searchingArchive = true;
+  updatePivotControls();
+  archiveStatus.textContent = "Searching WossiDiA…";
+  try {
+    let result = isLocalIdentifier(match, query) ? match : null;
+    if (!result) {
+      const response = await fetch("/api/search?" + new URLSearchParams({q: query}));
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Search failed.");
+      result = data.result;
+    }
+    if (archiveQuery.value.trim() !== query) return;
+    if (!result) {
+      archiveStatus.textContent = "No matching node found.";
+      return;
+    }
+    if (!Number.isSafeInteger(result.id)) throw new Error("Invalid node ID.");
+    showArchiveNode(result);
+    const local = state.nodeById.get(result.id);
+    if (local) {
+      focusFromUser(local);
+      centerOnNode(local);
+    }
+  } catch (error) {
+    if (archiveQuery.value.trim() === query) {
+      archiveStatus.classList.add("error");
+      archiveStatus.textContent = error.message;
+    }
+  } finally {
+    searchingArchive = false;
+    updatePivotControls();
+  }
+});
+
 document.getElementById("pivot-form").addEventListener("submit", event => {
   event.preventDefault();
+  if (foundId === null || searchingArchive || pivotRequestInProgress || event.submitter?.disabled) return;
   const action = event.submitter?.value || "set";
   const pivotIndex = action === "change" ? editingPivotIndex : null;
-  if (action === "change" && pivotIndex === null) return;
-  void requestPivotAction(action, document.getElementById("pivot-input").value.trim(), pivotIndex);
+  void requestPivotAction(action, String(foundId), pivotIndex);
 });
 
 document.getElementById("pivot-list").addEventListener("click", event => {
   const button = event.target.closest("button[data-pivot-action]");
-  if (!button || pivotRequestInProgress) return;
+  if (!button || pivotRequestInProgress || searchingArchive) return;
   const index = Number(button.dataset.pivotIndex);
   if (button.dataset.pivotAction === "remove") {
     void requestPivotAction("remove", "", index);
@@ -1418,8 +1517,10 @@ document.getElementById("pivot-list").addEventListener("click", event => {
 
   editingPivotIndex = index;
   const pivotId = activePivotIds()[index];
-  const input = document.getElementById("pivot-input");
+  const input = archiveQuery;
+  clearArchiveResult();
   input.value = String(pivotId);
+  showArchiveNode(state.nodeById.get(pivotId) || {id: pivotId});
   document.getElementById("pivot-depth").value = String(activePivotDepths()[index]);
   document.getElementById("pivot-status").textContent =
     `Change the node or depth for pivot ${index + 1}, then select Apply.`;
@@ -1431,7 +1532,8 @@ document.getElementById("pivot-list").addEventListener("click", event => {
 document.getElementById("cancel-pivot-edit").addEventListener("click", () => {
   editingPivotIndex = null;
   document.getElementById("pivot-depth").value = String(state.raw.max_depth || 1);
-  document.getElementById("pivot-input").value = "";
+  archiveQuery.value = "";
+  clearArchiveResult();
   document.getElementById("pivot-status").textContent = "";
   document.getElementById("pivot-status").classList.remove("error");
   updatePivotControls();
@@ -1443,31 +1545,34 @@ document.getElementById("detail-add-pivot").addEventListener("click", () => {
   void requestPivotAction("add", String(node.id));
 });
 
+function isLocalIdentifier(node, query){
+  return node && !node.is_relationship && Number.isSafeInteger(node.id) &&
+    [node.id, node.signature].some(v => v != null && String(v).toLowerCase() === query.toLowerCase());
+}
+
 function searchMatch(query){
   const q = query.trim().toLowerCase();
-  return q ? state.nodes.find(node =>
+  if (!q) return null;
+  const exact = state.nodes.find(node => String(node.id) === q || node.signature?.toLowerCase() === q);
+  return exact || state.nodes.find(node =>
     [node.label, node.id, node.signature].some(value =>
       value != null && String(value).toLowerCase().includes(q)
     )
-  ) : null;
+  ) || null;
 }
 
-document.getElementById("search").addEventListener("input", (ev) => {
+archiveQuery.addEventListener("input", (ev) => {
+  clearArchiveResult();
   const match = searchMatch(ev.target.value);
+  if (SERVER_MODE) {
+    if (isLocalIdentifier(match, ev.target.value.trim())) showArchiveNode(match);
+    updatePivotControls();
+  }
   focusFromUser(match, true);
 });
 
 document.getElementById("search").addEventListener("blur", () => {
   searchEntry = false;
-});
-
-document.getElementById("search").addEventListener("keydown", (ev) => {
-  if (ev.key !== "Enter") return;
-  const match = searchMatch(ev.target.value);
-  if (!match) return;
-  ev.preventDefault();
-  focusFromUser(match);
-  centerOnNode(match);
 });
 
 document.getElementById("algo-select").addEventListener("change", (ev) => {

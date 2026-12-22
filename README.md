@@ -148,6 +148,22 @@ this computer; stop it with Ctrl+C. This live mode requires the project to be
 installed in the active environment. The static HTML export remains available
 separately.
 
+Use **Search WossiDiA** for a name, a numeric PowerGraph ID or a
+signature such as `XMD-M030-000-011-349`. Typing highlights a local match.
+Press Enter or choose **Find** to look up the node. Exact IDs and
+signatures already in the graph need no request. Choose depth, then
+**Set pivot** to start a graph, **Add as pivot** to extend it or **Set**
+to replace all pivots. When editing a pivot use **Apply**. Static HTML
+exports only search their embedded graph.
+
+`WossiClient().search_first("Werwolf")` and `GET /api/search?q=Werwolf`
+look up numeric IDs and signatures directly. For text they search one
+type at a time, starting with words, people and places. The
+first nonempty API response ends the search. The first record in API order
+wins, even if a later record is an exact match. No match returns Python
+`None` or JSON `{"result": null}`. The upstream API returns all matches
+for the queried type. No further types are requested after a hit.
+
 Look up a node by its numeric PowerGraph ID instead:
 
 ```python

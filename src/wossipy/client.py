@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import cast
@@ -15,6 +16,12 @@ from .subgraph import Subgraph
 from .types import JSONValue
 
 DEFAULT_API_URL = "https://api.wossidia.de"
+
+SEARCH_ORDER = (
+    "am_word", "am_person", "am_place", "am_story", "am_literature",
+    "mwb_article", "the_dorn", "am_motif", "am_descr_actor",
+)
+
 
 class WossiClient:
     """Client for read-only access to the WossiDiA-PowerGraph API."""
@@ -67,6 +74,51 @@ class WossiClient:
         response = self._get_json(f"/nodes/{quote(node_type, safe='-_~')}")
         envelope = self._require_object(response, "nodes response")
         return list(self._require_records(envelope.get("result"), "result"))
+
+    def search_first(self, query: str) -> dict[str, JSONValue] | None:
+        """Search one type at a time and return the API's first matching node."""
+        term = query.strip()
+        if not term:
+            raise ValueError("Enter a search term.")
+        # Explicit identifiers bypass both the catalog and the type loop.
+        numeric = re.fullmatch(r"[0-9]+", term)
+        signature = re.fullmatch(r"[A-Za-z]{3}-[A-Za-z][0-9]{3}(?:-?[0-9]+)*", term)
+        if numeric or signature:
+            try:
+                return self.get_node(int(term)) if numeric else self.get_node_by_signature(term.upper())
+            except RuntimeError as exc:
+                if isinstance(exc.__cause__, HTTPError) and exc.__cause__.code == 404:
+                    return None
+                raise
+
+        # The API treats * as % and _ as a single-character wildcard.
+        if any(ch in term for ch in ("'", "*", "%", "_", "/", chr(92))) or not term.isprintable():
+            raise ValueError("Search terms cannot contain quotes, wildcards or slashes.")
+
+        catalog = self._require_object(self.get_catalog().get("result"), "catalog result")
+        types = self._require_records(catalog.get("nodeTypes"), "nodeTypes")
+        priority = {name: i for i, name in enumerate(SEARCH_ORDER)}
+        # Stable sort keeps the remaining types in catalog order.
+        for node_type in sorted(types, key=lambda t: priority.get(str(t.get("name")), len(priority))):
+            name = str(node_type["name"])
+            attrs = self._require_records(node_type.get("attrTypes", {}), "attrTypes")
+            names = []
+            for attr in attrs:
+                props = attr.get("props")
+                if isinstance(props, dict) and props.get("searchable") is True:
+                    field = str(attr["name"])
+                    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", field):
+                        raise ValueError(f"Invalid catalog field: {field}")
+                    names.append(field)
+            if not names:
+                continue
+            condition = " OR ".join(f"@{field} ILIKE '*{term}*'" for field in names)
+            path = f"/nodes/{quote(name, safe='')}/{quote(condition, safe='@*')}"
+            response = self._require_object(self._get_json(path), "search response")
+            records = self._require_records(response.get("result"), "result")
+            if records:
+                return records[0]
+        return None
 
     def get_node(self, node_id: int) -> dict[str, JSONValue]:
         """Return one node by its PowerGraph ID."""
