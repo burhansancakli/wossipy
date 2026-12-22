@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>__TITLE__</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/5.16.0/d3.min.js"></script>
 <style>
   :root{
     --ink:#14171f;
@@ -421,10 +421,10 @@ download.addEventListener("click", async () => {
 const zoomBehavior = d3.zoom()
   .scaleExtent([0.1, 8])
   .on("start", () => canvasWrap.classList.add("panning"))
-  .on("zoom", (ev) => g.attr("transform", ev.transform))
+  .on("zoom", () => g.attr("transform", d3.event.transform))
   .on("end", () => canvasWrap.classList.remove("panning"));
 svg.call(zoomBehavior);
-svg.on("click", (ev) => { if (ev.target === svg.node()) resetHighlight(); });
+svg.on("click", () => { if (d3.event.target === svg.node()) resetHighlight(); });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") resetHighlight();
 });
@@ -699,7 +699,9 @@ function buildLegend(){
   const known = legendItems.filter(n => n._comm !== null && n._comm !== undefined);
   const unknownCount = legendItems.length - known.length;
 
-  const byComm = d3.rollups(known, v => v.length, n => n._comm)
+  const counts = new Map();
+  for (const {_comm} of known) counts.set(_comm, (counts.get(_comm) || 0) + 1);
+  const byComm = [...counts]
     .sort((a, b) => d3.descending(a[1], b[1]));
 
   const legend = document.getElementById("legend");
@@ -844,16 +846,16 @@ function renderGraph(){
     .attr("stroke-width", l => Math.min(3, 1.1 + Math.log(1 + (l.weight || 1)) * 0.45))
     .attr("x1", d => d.source.x).attr("y1", d => d.source.y)
     .attr("x2", d => d.target.x).attr("y2", d => d.target.y)
-    .on("mouseover", (ev, d) => {
+    .on("mouseover", d => {
       if (state.raw.mode !== "wossidia" || !d.edge_type) return;
       tooltip.style("display", "block").html(escapeHtml(d.edge_type));
-      moveTooltip(ev);
+      moveTooltip(d3.event);
     })
-    .on("mousemove", ev => moveTooltip(ev))
+    .on("mousemove", () => moveTooltip(d3.event))
     .on("mouseout", hideTooltip)
-    .on("click", (ev, d) => {
+    .on("click", d => {
       if (state.raw.mode !== "wossidia" || !d.edge_type) return;
-      ev.stopPropagation();
+      d3.event.stopPropagation();
       renderEdgeDetail(d);
     });
 
@@ -875,10 +877,10 @@ function renderGraph(){
       .attr("fill", d => state.raw.mode === "wossidia"
         ? colorForGroup(d.group_label)
         : colorFor(communityOf(d)))
-      .on("mouseover", (ev, d) => showTooltip(ev, d))
-      .on("mousemove", (ev) => moveTooltip(ev))
+      .on("mouseover", d => showTooltip(d3.event, d))
+      .on("mousemove", () => moveTooltip(d3.event))
       .on("mouseout", hideTooltip)
-      .on("click", (ev, d) => { ev.stopPropagation(); selectNode(d); });
+      .on("click", d => { d3.event.stopPropagation(); selectNode(d); });
     gEnter.append("text")
       .attr("dy", d => -(radiusFor(d) + 4))
       .attr("text-anchor", "middle")
@@ -893,7 +895,8 @@ function renderGraph(){
   function dragBehavior(){
     return d3.drag()
       .on("start", function(){ d3.select(this).raise(); })
-      .on("drag", function(ev, d){
+      .on("drag", function(d){
+        const ev = d3.event;
         d.x = ev.x; d.y = ev.y;
         d3.select(this).attr("transform", `translate(${d.x},${d.y})`);
         linkLayer.selectAll("line")

@@ -55,3 +55,41 @@ print(
 
 # verwandlung XMD-M030-000-048-308
 # fuchs XMD-M030-000-001-599
+
+#hexe XMD-M030-000-196-652
+
+
+# räuberhauptmann XMD-M030-000-008-707
+
+
+
+
+
+
+
+# Knoten auf dem App suchen, ohne eine andere Webseite zu besuchen. Ich weiß genau nicht, womit darf man das machen, genau gesagt, durch welchem API.
+
+# ausfilterung soll das Graph verkleinern. z.B. nur bestimmte Kantenarten, oder nur bestimmte Knotentypen.
+
+# ✅ d3 version überprüfen 5.16.0. Also seh mal nach ob das Programm mit diesem d3 version laufen würde.
+
+# light mode und dark mode.
+
+# den Zustand muss man auf jeden Fall im query state auf url lagern, aktualisieren und von dort ausgelesen werden. Sonst kann man den Zustand nicht speichern und teilen. Z.B. wenn man auf dem knoten klickt, der Zustand soll sich in url verändern
+
+# Es soll einen query-Zustand geben, damit man nur div-only statt das gesamte HTML bekommt. Das wird für die Integration mit apps.wossidia.de benötigt. Vielleicht Screensoht vom url könnte man auch bekommen.
+
+# (vielleicht unit und integrations tests? ich glaube, man braucht das schon seit langem)
+
+
+
+
+# ich könnte censys Ergebnisse Alf-Christian zeigen
+груселиг
+
+
+
+
+# kelly family schnullzige?
+
+#01.09 alf-christ geburtstag
