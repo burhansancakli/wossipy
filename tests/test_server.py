@@ -166,6 +166,28 @@ class ExplorerServerTests(unittest.TestCase):
         self.assertEqual(result["pivot_id"], 42)
         self.assertEqual(len(result["nodes"]), 3)
 
+    def test_restore_ordered_pivots_and_empty_selection(self):
+        for ids in ([44, 42, 43], [], [42], [42, 42], [-1]):
+            payload = {"action": "restore", "pivots": ids, "max_depth": 2}
+            request = Request(
+                f"{self.base_url}/api/subgraph",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            if ids in ([42, 42], [-1]):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(request)
+                self.assertEqual(error.exception.code, 400)
+                continue
+            with urlopen(request) as response:
+                graph = json.load(response)
+            self.assertEqual(graph["max_depth"], 2)
+            if len(ids) == 1:
+                self.assertEqual(graph["pivot_id"], ids[0])
+            else:
+                self.assertEqual(graph["pivot_ids"], ids)
+        self.assertEqual(self.client.subgraph_lookups, [(44, 2), (42, 2), (43, 2), (42, 2)])
+
     def test_add_combines_more_than_two_pivot_neighborhoods(self):
         request = Request(
             f"{self.base_url}/api/subgraph",

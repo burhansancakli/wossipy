@@ -169,6 +169,129 @@ wossipy also provides the one-step subgraph command above without requiring
 that syntax. Hypergraph support and visualization are outside this first
 milestone.
 
+## Choose a graph layout
+
+Use **Layout** in the explorer or pass `layout=force` (default) or
+`layout=radial`. Changing the layout recomputes positions locally and resets
+the viewport. The live explorer records the selection in browser history.
+HTML downloads retain the layout, dragged positions and zoom. The SVG link
+preserves the layout, ordered pivots, individual depths and focus. Ring
+positions follow the pivots so changing focus only changes the highlight.
+
+For nonempty **force SVG** requests the Python service runs the bundled
+D3 5.16.0 layout with the `node` executable. Install Node.js on the server
+and ensure the service account has it on PATH. No npm install, browser or
+separate JS service is needed. Reinstall the updated Python package if
+running from a wheel. Up to two simulations run concurrently with a
+30-second timeout. A failed simulation returns a JSON error and HTTP 502.
+Radial SVG and the browser explorer work without server-side Node.js.
+
+## Share a standalone SVG preview
+
+Give the embedding site one public URL, replacing the sample IDs as needed.
+
+```text
+https://mining.wossidia.de/?svg-only=1&layout=force&pivot=42&depth=2&pivot=43&depth=1&focus=43
+```
+
+The response is an `image/svg+xml` document with no JavaScript or external
+assets. It pairs pivots and depths in order. One depth applies to all pivots.
+The optional focus highlights a node and its neighbors. Circles represent
+nodes and triangles represent hyperedges. Colored outlines mark pivots.
+The preview fits the whole graph, while the explorer can zoom to a focus.
+Dense graphs show a subset of labels.
+
+Opening the URL directly or embedding it as an SVG document with `object`
+keeps the entire graphic clickable, including its background. The link
+opens the regular explorer at `https://mining.wossidia.de/` in the top window
+with the same pivots, depths and valid focus. No loader is needed.
+
+```html
+<object type="image/svg+xml" width="100%" height="480"
+        data="https://mining.wossidia.de/?svg-only=1&amp;pivot=42&amp;depth=2&amp;pivot=43&amp;depth=1&amp;focus=43">
+  <a href="https://mining.wossidia.de/?pivot=42&amp;depth=2&amp;pivot=43&amp;depth=1&amp;focus=43">Open graph</a>
+</object>
+```
+
+An `img` displays the picture but disables links inside SVG images. If the
+host accepts only an image URL, a click through to the explorer requires
+the host to supply a separate link around the image.
+
+```html
+<a href="https://mining.wossidia.de/?pivot=42&amp;depth=2&amp;pivot=43&amp;depth=1&amp;focus=43" target="_top">
+  <img src="https://mining.wossidia.de/?svg-only=1&amp;pivot=42&amp;depth=2&amp;pivot=43&amp;depth=1&amp;focus=43"
+       width="900" alt="Open the WossiDiA graph for pivots 42 and 43">
+</a>
+```
+
+Apache must forward GET requests at the public root with the query string
+intact and serve the SVG inline. The host must allow the mining origin in
+its CSP `object-src` or `img-src` as applicable. For `object`, embedding
+headers on the SVG response must permit the host, and sandbox restrictions
+must allow top navigation by user activation. Neither example needs a
+cross-origin JavaScript read.
+
+## Embed a graph on apps.wossidia.de
+
+`GET /?div-only=1&pivot=42&depth=2&pivot=43&depth=1&focus=43` returns one
+`<div class="wossipy-graph" data-wossipy="…"></div>` with escaped graph data.
+The response has no document wrapper, controls, or executable scripts. Each
+depth belongs to the pivot at the same position. A single depth applies to
+all pivots. Depths range from 1 to 3. Omit pivots and depth to use the
+server's startup graph. An unknown focus leaves the graph unselected.
+
+For example, expose WossiPy under `/wossipy/` through an HTTPS Apache virtual
+host with `mod_proxy` and `mod_proxy_http`. Keep both trailing slashes, preserve
+the query string, and place these rules before a catch-all proxy rule.
+
+```apache
+ProxyPass        /wossipy/ http://127.0.0.1:8000/
+ProxyPassReverse /wossipy/ http://127.0.0.1:8000/
+```
+
+This mapping exposes the whole service. Apply the site's access policy at
+the proxy. For an embed-only deployment, limit public access to GET on
+`/wossipy/embed.js` and `/wossipy/` with `div-only=1`. The embed uses no POST
+routes. The full explorer still uses root-relative `/api/subgraph` and
+`/api/screenshot` and requires separate routing if served under a prefix.
+
+On the host page, replace the example IDs and adjust the module URL to the
+public proxy path. Use a dedicated empty container. Include the D3 script
+only if the page has no global D3. If the page uses another version, pass a
+separately bundled D3 5.16.0 instance instead of replacing the existing one.
+
+```html
+<div id="graph-slot"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/5.16.0/d3.min.js"></script>
+<script type="module">
+  import {mountGraph} from "/wossipy/embed.js";
+
+  const slot = document.getElementById("graph-slot");
+  try {
+    await mountGraph(slot, "pivot=42&depth=2&pivot=43&depth=1&focus=43", window.d3);
+  } catch (error) {
+    slot.textContent = "Could not load the graph.";
+    console.error(error);
+  }
+</script>
+```
+
+The loader fetches the fragment once relative to its own module URL and
+draws a responsive SVG inside a shadow root. Click nodes to highlight their
+neighbors, drag nodes or the background, and scroll to zoom. Interactions
+stay local to the graph. If the fragment is already in the DOM, import
+`initGraph` from the same module and call
+`initGraph(document.querySelector(".wossipy-graph"), window.d3)` instead.
+Inserting the fragment alone does not initialize it.
+
+For a separate WossiPy origin, import the module using its absolute HTTPS
+URL. Only the module and fragment allow cross-origin reads from
+`https://apps.wossidia.de`. The fetch omits credentials. CORS does not
+provide authentication. The host needs ES modules, Shadow DOM, and a CSP
+that allows the module, D3 and the fragment request. Move inline code into
+an approved module or use the site's nonce if required.
+
+
 ## Development
 
 Run the test suite with:

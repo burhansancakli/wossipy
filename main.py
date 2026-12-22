@@ -75,7 +75,7 @@ print(
 
 # light mode und dark mode.
 
-# den Zustand muss man auf jeden Fall im query state auf url lagern, aktualisieren und von dort ausgelesen werden. Sonst kann man den Zustand nicht speichern und teilen. Z.B. wenn man auf dem knoten klickt, der Zustand soll sich in url verändern
+# ✅ den Zustand muss man auf jeden Fall im query state auf url lagern, aktualisieren und von dort ausgelesen werden. Sonst kann man den Zustand nicht speichern und teilen. Z.B. wenn man auf dem knoten klickt, der Zustand soll sich in url verändern
 
 # Es soll einen query-Zustand geben, damit man nur div-only statt das gesamte HTML bekommt. Das wird für die Integration mit apps.wossidia.de benötigt. Vielleicht Screensoht vom url könnte man auch bekommen.
 

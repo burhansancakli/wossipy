@@ -173,8 +173,15 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
         key=lambda node: (-node["degree"], node["label"]),
     )
     max_depth = subgraph.metadata.get("max_depth", 1)
+    pivot_depths = subgraph.metadata.get(
+        "pivot_depths", [max_depth] * (len(pivot_ids) if cooccurrence else 1)
+    )
     if cooccurrence:
-        dataset = f"Co-occurrence graph ({len(pivot_ids)} pivots, depth {max_depth})"
+        depth_label = (
+            f"depth {max_depth}" if len(set(pivot_depths)) == 1
+            else "depths " + ", ".join(map(str, pivot_depths))
+        )
+        dataset = f"Co-occurrence graph ({len(pivot_ids)} pivots, {depth_label})"
     else:
         dataset = f"WossiDiA {subgraph.pivot_id} (depth {max_depth})"
     return {
@@ -182,6 +189,7 @@ def _explorer_data(subgraph: Subgraph) -> dict[str, Any]:
         "dataset": dataset,
         "pivot_id": subgraph.pivot_id,
         "pivot_ids": pivot_ids if cooccurrence else [],
+        "pivot_depths": pivot_depths,
         "cooccurrence": cooccurrence,
         "max_depth": max_depth,
         "total_graph_nodes": len(nodes),
@@ -269,7 +277,8 @@ def _render_explorer_data_html(
         page_title = f"WossiDiA graph around {data['pivot_id']}"
     template = files("wossipy").joinpath("explorer.html").read_text(encoding="utf-8")
     return (
-        template.replace("__DATA__", data_json)
+        template.replace("__LAYOUT_JS__", files("wossipy").joinpath("layout.js").read_text(encoding="utf-8"))
+        .replace("__DATA__", data_json)
         .replace("__TITLE__", escape(page_title))
         .replace("__SERVER_MODE__", "true" if server_enabled else "false")
     )

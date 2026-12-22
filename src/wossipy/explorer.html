@@ -119,8 +119,8 @@
   .node.pivot path{stroke:var(--pivot-color);stroke-width:3px;}
   .node.unclustered circle,.node.unclustered path{fill:#3a4050 !important;stroke:#565f74;stroke-dasharray:1.5,1.5;}
   .node.selected circle,.node.selected path{stroke:var(--gold);stroke-width:3px;filter:brightness(1.7);}
-  .node.selected text{fill:var(--gold);font-size:12px;font-weight:700;}
-  .node text{fill:var(--parchment-dim);font-size:10px;pointer-events:none;
+  .node.selected text{fill:var(--gold);font-size:var(--label-size,12px);font-weight:700;}
+  .node text{fill:var(--parchment-dim);font-size:var(--label-size,10px);pointer-events:none;
     paint-order:stroke;stroke:var(--ink);stroke-width:3px;}
   .node.faded{opacity:.07;}
   .link.faded{opacity:.025;}
@@ -170,6 +170,13 @@
         <option value="all">All</option>
         <option value="only">Only hyperedges</option>
         <option value="hide">Hide hyperedges</option>
+      </select>
+    </div>
+    <div class="select-group">
+      <label for="layout-select">Layout</label>
+      <select id="layout-select">
+        <option value="force">Force</option>
+        <option value="radial">Radial</option>
       </select>
     </div>
     <div id="downloads">
@@ -345,6 +352,7 @@ downloadHtml.addEventListener("click", () => {
   page.querySelector("header h1").textContent = title;
   page.querySelector("#graph-data").textContent = scriptJson({[state.dataset]: state.raw});
   page.querySelector("#graph-view").textContent = scriptJson({
+    layout: layoutSelect.value,
     positions: state.nodes.map(n => [n.x, n.y]),
     zoom: d3.zoomTransform(svg.node()),
     width: svg.node().clientWidth, height: svg.node().clientHeight,
@@ -421,40 +429,19 @@ download.addEventListener("click", async () => {
 const zoomBehavior = d3.zoom()
   .scaleExtent([0.1, 8])
   .on("start", () => canvasWrap.classList.add("panning"))
-  .on("zoom", () => g.attr("transform", d3.event.transform))
+  .on("zoom", () => {
+    const transform = d3.event.transform;
+    g.attr("transform", transform);
+    nodeLayer.style("--label-size", Math.max(10, 12 / transform.k) + "px");
+  })
   .on("end", () => canvasWrap.classList.remove("panning"));
 svg.call(zoomBehavior);
-svg.on("click", () => { if (d3.event.target === svg.node()) resetHighlight(); });
+svg.on("click", () => { if (d3.event.target === svg.node()) focusFromUser(null); });
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") resetHighlight();
+  if (ev.key === "Escape") focusFromUser(null);
 });
 
-document.getElementById("reset-view").addEventListener("click", () => {
-  const pivotIds = state.raw.pivot_ids?.length
-    ? state.raw.pivot_ids
-    : [state.raw.pivot_id];
-  const pivots = pivotIds.map(id => state.nodeById.get(id)).filter(Boolean);
-  if (!pivots.length) {
-    svg.transition().duration(400).call(zoomBehavior.transform, d3.zoomIdentity);
-    return;
-  }
-
-  const { w, h } = sizeOf(d3.select("#canvas-wrap"));
-  const centerX = pivots.reduce((sum, node) => sum + node.x, 0) / pivots.length;
-  const centerY = pivots.reduce((sum, node) => sum + node.y, 0) / pivots.length;
-  const span = Math.max(
-    100,
-    ...pivots.map(node => Math.max(Math.abs(node.x - centerX), Math.abs(node.y - centerY)) * 2)
-  );
-  const scale = pivots.length === 1
-    ? 1.4
-    : Math.min(1.8, Math.max(0.6, Math.min(w, h) * 0.65 / span));
-  const transform = d3.zoomIdentity
-    .translate(w / 2, h / 2)
-    .scale(scale)
-    .translate(-centerX, -centerY);
-  svg.transition().duration(400).call(zoomBehavior.transform, transform);
-});
+document.getElementById("reset-view").addEventListener("click", fitGraph);
 
 function centerOnNode(node){
   const { w, h } = sizeOf(d3.select("#canvas-wrap"));
@@ -500,24 +487,55 @@ function sizeOf(container){
 }
 
 // ---------------------------------------------------------------------------
-// Layout: computed ONCE per dataset with a force simulation that we run
-// synchronously to completion, then throw away. Nothing moves on its own
-// after this -- panning/zooming/dragging never re-triggers physics.
-// ---------------------------------------------------------------------------
-function computeStaticLayout(nodes, links, w, h){
-  const sim = d3.forceSimulation(nodes)
-    .force("link", d3.forceLink(links).id(d => d.id)
-      .distance(l => 70 - Math.min(45, (l.weight || 1)))
-      .strength(0.25))
-    .force("charge", d3.forceManyBody().strength(-110))
-    .force("center", d3.forceCenter(w / 2, h / 2))
-    .force("collide", d3.forceCollide(d => radiusFor(d) + 5))
-    .stop();
+__LAYOUT_JS__
 
-  const nTicks = 320;
-  for (let i = 0; i < nTicks; i++) sim.tick();
-  sim.stop();
+const layoutSelect = document.getElementById("layout-select");
+function urlLayout(){
+  return new URLSearchParams(location.search).get("layout") === "radial" ? "radial" : "force";
 }
+layoutSelect.value = savedView?.layout || urlLayout();
+
+function positionGraph(){
+  if (layoutSelect.value === "radial") {
+    radialLayout(state.nodes, state.links, activePivotIds());
+  } else {
+    forceLayout(d3, state.nodes, state.links);
+  }
+  const {w, h} = sizeOf(d3.select("#canvas-wrap"));
+  for (const node of state.nodes) {
+    node.x += w / 2;
+    node.y += h / 2;
+  }
+}
+
+function fitGraph(){
+  if (!state.nodes.length) return;
+  const {w, h} = sizeOf(d3.select("#canvas-wrap"));
+  const [left, right] = d3.extent(state.nodes, n => n.x);
+  const [top, bottom] = d3.extent(state.nodes, n => n.y);
+  const font = Math.max(15, Math.round(Math.max(540, right-left, bottom-top) / 55));
+  const scale = Math.min(w / Math.max(720, right-left+24*font), h / Math.max(400, bottom-top+10*font));
+  svg.interrupt().call(zoomBehavior.transform, d3.zoomIdentity.translate(w/2, h/2)
+    .scale(scale).translate(-(left+right)/2, -(top+bottom)/2));
+}
+
+function changeLayout(layout){
+  layoutSelect.value = layout;
+  positionGraph();
+  renderGraph();
+  fitGraph();
+}
+
+layoutSelect.addEventListener("change", () => {
+  changeLayout(layoutSelect.value);
+  if (SERVER_MODE) {
+    writePivotUrl(true);
+  } else if (location.protocol !== "file:") {
+    const url = new URL(location.href);
+    url.searchParams.set("layout", layoutSelect.value);
+    history.pushState(history.state, "", url);
+  }
+});
 
 let currentRadiusScale = null;
 function radiusFor(d){
@@ -534,6 +552,10 @@ function loadDataset(name){
   const d = ALL_DATA[name];
   state.raw = d;
   state.nodes = d.nodes.map(n => ({ ...n }));
+  if (d.mode === "wossidia" && !d.cooccurrence) {
+    const pivot = state.nodes.find(n => n.id === d.pivot_id);
+    if (pivot) Object.assign(pivot, {is_pivot: true, pivot_number: 1});
+  }
   state.links = d.edges.map(e => ({ ...e }));
   state.nodeById = new Map(state.nodes.map(n => [n.id, n]));
   updateCooccurrenceInfo(d);
@@ -544,7 +566,6 @@ function loadDataset(name){
     updateWossidiaGroupColors(true);
   }
 
-  const { w, h } = sizeOf(d3.select("#canvas-wrap"));
   const maxDeg = d3.max(state.nodes, n => n.degree) || 1;
   currentRadiusScale = d3.scaleSqrt().domain([0, maxDeg]).range([4, 36]);
 
@@ -558,10 +579,11 @@ function loadDataset(name){
     }
     state.algo = document.getElementById("algo-select").value = savedView.algo;
   } else {
-    computeStaticLayout(state.nodes, state.links, w, h);
+    positionGraph();
   }
   buildTopKeywords(d.top_keywords_overall || []);
   applyAlgorithm(state.algo);
+  if (!savedView) fitGraph();
 }
 
 function updateCooccurrenceInfo(data){
@@ -571,14 +593,13 @@ function updateCooccurrenceInfo(data){
     info.textContent = "";
     return;
   }
-  const pivots = data.pivot_ids.map(id => state.nodeById.get(id)).filter(Boolean);
+  const depths = activePivotDepths();
   const sharedCount = state.nodes.filter(node => node.is_shared && !node.is_relationship).length;
   info.hidden = false;
   info.textContent =
-    `Depth ${data.max_depth ?? "?"} around ${data.pivot_ids.length} pivots. ` +
     `White outlines mark nodes in multiple neighborhoods (${sharedCount} shared). ` +
     `Pivots: ${data.pivot_ids.map((id, index) =>
-      `${index + 1}. ${pivots[index]?.label ?? id}`
+      `${index + 1}. ${state.nodeById.get(id)?.label ?? id} (depth ${depths[index]})`
     ).join("; ")}.`;
 }
 
@@ -603,6 +624,7 @@ function updatePivotControls(){
   const editing = editingPivotIndex !== null;
   setButton.textContent = editing ? "Apply" : "Set";
   setButton.value = editing ? "change" : "set";
+  layoutSelect.disabled = pivotRequestInProgress;
   setButton.disabled = pivotRequestInProgress;
   addButton.hidden = pivotCount === 0 || editing;
   addButton.disabled = pivotRequestInProgress;
@@ -631,6 +653,10 @@ function activePivotIds(){
   return Number.isInteger(state.raw?.pivot_id) ? [state.raw.pivot_id] : [];
 }
 
+function activePivotDepths(){
+  return activePivotIds().map((_, i) => state.raw.pivot_depths?.[i] ?? state.raw.max_depth ?? 1);
+}
+
 function renderPivotList(){
   const list = document.getElementById("pivot-list");
   list.replaceChildren();
@@ -643,13 +669,14 @@ function renderPivotList(){
     return;
   }
 
+  const depths = activePivotDepths();
   pivots.forEach((pivotId, index) => {
     const node = state.nodeById.get(pivotId);
     const row = document.createElement("li");
     row.className = "pivot-item";
     const label = document.createElement("span");
     label.className = "pivot-label";
-    label.textContent = `${index + 1}. ${node?.label || pivotId} (${node?.signature || pivotId})`;
+    label.textContent = `${index + 1}. ${node?.label || pivotId} (${node?.signature || pivotId}) · depth ${depths[index]}`;
     const change = document.createElement("button");
     change.type = "button";
     change.dataset.pivotAction = "change";
@@ -880,11 +907,11 @@ function renderGraph(){
       .on("mouseover", d => showTooltip(d3.event, d))
       .on("mousemove", () => moveTooltip(d3.event))
       .on("mouseout", hideTooltip)
-      .on("click", d => { d3.event.stopPropagation(); selectNode(d); });
+      .on("click", d => { d3.event.stopPropagation(); focusFromUser(d); });
     gEnter.append("text")
       .attr("dy", d => -(radiusFor(d) + 4))
       .attr("text-anchor", "middle")
-      .text(d => d.degree > maxDeg * 0.32 || state.selected?.id === d.id ? d.label : "");
+      .text(d => d.is_pivot || d.degree > maxDeg * 0.32 || state.selected?.id === d.id ? d.label : "");
     gEnter.call(dragBehavior());
     return gEnter;
   });
@@ -933,6 +960,7 @@ function moveTooltip(ev){
 function hideTooltip(){ tooltip.style("display", "none"); }
 
 function selectNode(d){
+  const labelThreshold = (d3.max(state.nodes, n => n.degree) || 1) * 0.32;
   state.selected = d;
   updateDetailPivotButton(d);
   const neighborIds = new Set([d.id]);
@@ -977,7 +1005,7 @@ function selectNode(d){
     .attr("x2", l => l.target.x).attr("y2", l => l.target.y);
   nodeLayer.selectAll("g.node").classed("faded", n => !neighborIds.has(n.id));
   nodeLayer.selectAll("g.node").classed("selected", n => n.id === d.id)
-    .select("text").text(n => n.label);
+    .select("text").text(n => n.is_pivot || n.id === d.id || n.degree > labelThreshold ? n.label : "");
   linkLayer.selectAll("line").classed("faded", l => !(neighborIds.has(l.source.id) && neighborIds.has(l.target.id)));
   nodeLayer.selectAll("g.node").classed("filtered", isFilteredNode);
   linkLayer.selectAll("line").classed("filtered", isFilteredLink);
@@ -990,8 +1018,9 @@ function resetHighlight(){
   projectedLinkLayer.selectAll("*").remove();
   document.getElementById("detail-title").textContent = "Node detail";
   applyFade();
+  const labelThreshold = (d3.max(state.nodes, n => n.degree) || 1) * 0.32;
   nodeLayer.selectAll("g.node").classed("selected", false)
-    .select("text").text(n => n.degree > (d3.max(state.nodes, node => node.degree) || 1) * 0.32 ? n.label : "");
+    .select("text").text(n => n.is_pivot || n.degree > labelThreshold ? n.label : "");
   document.getElementById("detail").innerHTML =
     '<div id="detail-empty">Click or search a keyword for details.</div>';
 }
@@ -1053,8 +1082,6 @@ function renderDetail(d, neighborCount){
       ${d.is_pivot ? `<div class="row"><b>Pivot:</b> ${d.pivot_number}</div>` : ""}
       ${d.is_shared ? '<div class="row"><b>Shared context:</b> This node is in multiple pivot neighborhoods.</div>' : ""}
       <div class="row"><b>Degree:</b> ${d.degree}</div>
-      ${d.is_pivot ? `<div class="row"><b>Co-occurrence pivot:</b> ${d.pivot_number}</div>` : ""}
-      ${d.is_shared ? '<div class="row"><b>Shared:</b> This node is in multiple pivot neighborhoods.</div>' : ""}
       ${relationshipsHtml ? `<details class="relationship-list"><summary>Relationships (${relationships.length})</summary>${relationshipsHtml}</details>` : ""}
       ${attributes}
     `;
@@ -1155,22 +1182,128 @@ function setExplorerGraph(data){
   if (!data.cooccurrence && pivot) {
     selectNode(pivot);
   }
-  document.getElementById("reset-view").click();
+
   return {
     nodes: data.nodes.filter(node => !node.is_relationship).length,
     relationships: data.nodes.filter(node => node.is_relationship).length,
   };
 }
 
-async function requestPivotAction(action, node, pivotIndex = null){
+let pendingPivotRequest = null;
+let pendingRestoreKey = null;
+let searchEntry = false;
+
+// Only explicit interactions create history entries. Redraws and URL restores
+// call selectNode/resetHighlight directly.
+function focusFromUser(node, searching = false){
+  if (node) selectNode(node);
+  else resetHighlight();
+  if (!SERVER_MODE || pendingRestoreKey !== null) return;
+  const url = new URL(location.href);
+  setFocusParam(url);
+  if (url.href !== location.href) {
+    const replace = searching && searchEntry;
+    history[replace ? "replaceState" : "pushState"](history.state, "", url);
+    searchEntry = searching;
+  }
+  if (!searching) searchEntry = false;
+}
+
+function setFocusParam(url){
+  if (state.selected) url.searchParams.set("focus", state.selected.id);
+  else url.searchParams.delete("focus");
+}
+
+function restoreFocus(){
+  searchEntry = false;
+  document.getElementById("search").value = "";
+  const values = new URLSearchParams(location.search).getAll("focus");
+  const value = values.length === 1 ? values[0] : "";
+  // Hyperedge nodes use string IDs such as "edge:42".
+  const id = /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
+    ? Number(value) : value;
+  const node = value && state.nodeById.get(id);
+  if (node) {
+    selectNode(node);
+    centerOnNode(node);
+  } else {
+    resetHighlight();
+  }
+}
+
+const initialDepth = Object.values(ALL_DATA)[0]?.max_depth || 1;
+
+function writePivotUrl(push){
+  searchEntry = false;
+  const url = new URL(location.href);
+  setFocusParam(url);
+  url.searchParams.set("layout", layoutSelect.value);
+  url.searchParams.delete("pivot");
+  url.searchParams.delete("depth");
+  const depths = activePivotDepths();
+  activePivotIds().forEach((id, index) => {
+    url.searchParams.append("pivot", id);
+    url.searchParams.append("depth", depths[index]);
+  });
+  // Depth alone explicitly represents an empty graph, even on a seeded server.
+  if (!depths.length) url.searchParams.set("depth", state.raw.max_depth || 1);
+  if (url.href !== location.href) {
+    history[push ? "pushState" : "replaceState"](history.state, "", url);
+  }
+}
+
+function restorePivotUrl(){
+  const params = new URLSearchParams(location.search);
+  const desiredLayout = urlLayout();
+  const ids = params.getAll("pivot");
+  const depths = params.getAll("depth");
+  const depth = Number(depths[0] ?? initialDepth);
+  const pivots = ids.map(Number);
+  const status = document.getElementById("pivot-status");
+  const current = activePivotIds();
+  const currentDepths = activePivotDepths();
+  // Older links carry one shared depth for all pivots.
+  const pivotDepths = pivots.map((_, i) => Number(depths[i] ?? depth));
+  const same = pivots.length === current.length &&
+    (pivots.length ? pivots.every((id, i) =>
+      id === current[i] && pivotDepths[i] === currentDepths[i]
+    ) : depth === state.raw.max_depth);
+  const invalid = ids.some(id => !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id))) ||
+    new Set(pivots).size !== pivots.length || (depths.length > 1 && depths.length !== ids.length) ||
+    depths.some(value => !/^[123]$/.test(value));
+
+  if (!invalid && !same && (ids.length || depths.length)) {
+    const restore = {pivots, pivot_depths: pivotDepths, max_depth: depth};
+    // A second history entry may target another node in the same loading graph.
+    if (pendingRestoreKey !== JSON.stringify(restore)) {
+      void requestPivotAction("restore", null, null, restore);
+    }
+    return;
+  }
+  pendingPivotRequest?.abort();
+  pendingPivotRequest = null;
+  pendingRestoreKey = null;
+  pivotRequestInProgress = false;
+  editingPivotIndex = null;
+  updatePivotControls();
+  renderPivotList();
+  status.classList.toggle("error", !!invalid);
+  status.textContent = invalid ? "Invalid pivot IDs or depth in URL. Graph unchanged." : "";
+  if (desiredLayout !== layoutSelect.value) changeLayout(desiredLayout);
+  restoreFocus();
+  writePivotUrl(false);
+}
+
+async function requestPivotAction(action, node, pivotIndex = null, restore = null){
   if (!SERVER_MODE) return;
   const input = document.getElementById("pivot-input");
   const status = document.getElementById("pivot-status");
   const pivots = activePivotIds();
-  const depth = action === "set" || action === "add"
+  const depths = activePivotDepths();
+  const depth = action === "set" || action === "add" || action === "change"
     ? Number(document.getElementById("pivot-depth").value)
     : (state.raw.max_depth || 1);
-  const payload = { action, max_depth: depth };
+  const payload = { action, max_depth: depth, ...restore };
 
   if (action === "set" || action === "add" || action === "change") {
     if (!node) {
@@ -1179,6 +1312,7 @@ async function requestPivotAction(action, node, pivotIndex = null){
       return;
     }
     payload.node = node;
+    if (action === "set") payload.pivot_depths = [depth];
   }
   if (action === "add") {
     if (!pivots.length) {
@@ -1187,13 +1321,21 @@ async function requestPivotAction(action, node, pivotIndex = null){
       return;
     }
     payload.pivots = pivots;
+    payload.pivot_depths = [...depths, depth];
   }
   if (action === "change" || action === "remove") {
     if (pivotIndex === null || pivotIndex < 0 || pivotIndex >= pivots.length) return;
     payload.pivots = pivots;
     payload.pivot_index = pivotIndex;
+    if (action === "change") depths[pivotIndex] = depth;
+    else depths.splice(pivotIndex, 1);
+    payload.pivot_depths = depths;
   }
 
+  pendingPivotRequest?.abort();
+  const controller = new AbortController();
+  pendingPivotRequest = controller;
+  pendingRestoreKey = restore ? JSON.stringify(restore) : null;
   pivotRequestInProgress = true;
   updatePivotControls();
   renderPivotList();
@@ -1208,10 +1350,15 @@ async function requestPivotAction(action, node, pivotIndex = null){
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     });
     const data = await response.json();
+    if (controller.signal.aborted) return;
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    if (restore) layoutSelect.value = urlLayout();
     const counts = setExplorerGraph(data);
+    if (restore) restoreFocus();
+    writePivotUrl(!restore);
     input.value = "";
     if (action === "remove") {
       status.textContent = data.pivot_id === null
@@ -1238,9 +1385,14 @@ async function requestPivotAction(action, node, pivotIndex = null){
           `${counts.relationships} relationships.`;
     }
   } catch (error) {
+    if (controller.signal.aborted) return;
+    if (restore) writePivotUrl(false);
     status.classList.add("error");
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
+    if (controller.signal.aborted) return;
+    pendingPivotRequest = null;
+    pendingRestoreKey = null;
     pivotRequestInProgress = false;
     updatePivotControls();
     renderPivotList();
@@ -1266,11 +1418,11 @@ document.getElementById("pivot-list").addEventListener("click", event => {
 
   editingPivotIndex = index;
   const pivotId = activePivotIds()[index];
-  const pivot = state.nodeById.get(pivotId);
   const input = document.getElementById("pivot-input");
-  input.value = pivot?.signature || String(pivotId);
+  input.value = String(pivotId);
+  document.getElementById("pivot-depth").value = String(activePivotDepths()[index]);
   document.getElementById("pivot-status").textContent =
-    `Enter a replacement for pivot ${index + 1}, then select Apply.`;
+    `Change the node or depth for pivot ${index + 1}, then select Apply.`;
   updatePivotControls();
   input.focus();
   input.select();
@@ -1278,6 +1430,7 @@ document.getElementById("pivot-list").addEventListener("click", event => {
 
 document.getElementById("cancel-pivot-edit").addEventListener("click", () => {
   editingPivotIndex = null;
+  document.getElementById("pivot-depth").value = String(state.raw.max_depth || 1);
   document.getElementById("pivot-input").value = "";
   document.getElementById("pivot-status").textContent = "";
   document.getElementById("pivot-status").classList.remove("error");
@@ -1301,8 +1454,11 @@ function searchMatch(query){
 
 document.getElementById("search").addEventListener("input", (ev) => {
   const match = searchMatch(ev.target.value);
-  if (match) selectNode(match);
-  else resetHighlight();
+  focusFromUser(match, true);
+});
+
+document.getElementById("search").addEventListener("blur", () => {
+  searchEntry = false;
 });
 
 document.getElementById("search").addEventListener("keydown", (ev) => {
@@ -1310,25 +1466,18 @@ document.getElementById("search").addEventListener("keydown", (ev) => {
   const match = searchMatch(ev.target.value);
   if (!match) return;
   ev.preventDefault();
-  const nodePath = nodeLayer.selectAll("g.node")
-    .filter(node => node.id === match.id)
-    .select("path")
-    .node();
-  if (nodePath) {
-    nodePath.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  } else {
-    selectNode(match);
-  }
+  focusFromUser(match);
   centerOnNode(match);
 });
 
 document.getElementById("algo-select").addEventListener("change", (ev) => {
   applyAlgorithm(ev.target.value);
+  if (SERVER_MODE && !pendingRestoreKey) writePivotUrl(true);
 });
 
 document.getElementById("hyperedge-filter").addEventListener("change", (ev) => {
   state.hyperedgeFilter = ev.target.value;
-  resetHighlight();
+  focusFromUser(null);
 });
 
 const sel = document.getElementById("dataset-select");
@@ -1345,6 +1494,12 @@ window.addEventListener("resize", () => {
 });
 
 loadDataset(Object.keys(ALL_DATA)[0]);
+if (SERVER_MODE) {
+  window.addEventListener("popstate", restorePivotUrl);
+  restorePivotUrl();
+} else {
+  window.addEventListener("popstate", () => changeLayout(urlLayout()));
+}
 if (savedView) {
   state.hiddenComms = new Set(savedView.hidden);
   state.hyperedgeFilter = document.getElementById("hyperedge-filter").value = savedView.filter;

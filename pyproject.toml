@@ -16,4 +16,4 @@ dependencies = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-wossipy = ["explorer.html"]
+wossipy = ["explorer.html", "embed.js", "layout.js", "force-svg.cjs", "d3-5.16.0.min.js", "D3-LICENSE.txt"]

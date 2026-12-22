@@ -131,6 +131,9 @@ def _combine_subgraphs(
             "max_depth": max_depth,
             "cooccurrence": True,
             "pivot_ids": [subgraph.pivot_id for subgraph in subgraphs],
+            "pivot_depths": [
+                subgraph.metadata.get("max_depth", max_depth) for subgraph in subgraphs
+            ],
             "neighborhood_node_ids": [
                 [
                     node["id"]
