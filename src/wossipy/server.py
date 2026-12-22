@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import zlib
 from html import escape
@@ -18,7 +19,7 @@ from .html_export import (
     _render_explorer_data_html,
 )
 from .subgraph import Subgraph, _combine_subgraphs
-from .svg_export import render_graph_svg
+from .svg_export import DEFAULT_EXPLORER_URL, render_graph_svg, validate_explorer_url
 
 MAX_INTERACTIVE_DEPTH = 3
 MAX_REQUEST_BYTES = 1_048_576
@@ -197,7 +198,10 @@ def _make_handler(
     page: str,
     default_depth: int,
     initial: dict[str, Any] | None = None,
+    explorer_url: str = DEFAULT_EXPLORER_URL,
 ) -> type[BaseHTTPRequestHandler]:
+    explorer_url = validate_explorer_url(explorer_url)
+
     class ExplorerRequestHandler(BaseHTTPRequestHandler):
         def _send(self, status: int, body: bytes, content_type: str) -> None:
             self.send_response(status)
@@ -222,7 +226,8 @@ def _make_handler(
                 self._embed = True
                 # One browser module with exactly the explorer's layout functions.
                 package = files("wossipy")
-                script = b"\n".join(
+                script = f"const explorerRoot = {json.dumps(explorer_url)};\n".encode()
+                script += b"\n".join(
                     package.joinpath(name).read_bytes() for name in ("layout.js", "embed.js")
                 )
                 self._send(200, script, "text/javascript; charset=utf-8")
@@ -231,13 +236,14 @@ def _make_handler(
             svg = url.path == "/" and query.get("svg-only") == ["1"]
             fragment = url.path == "/" and query.get("div-only") == ["1"]
             if data_only or svg or fragment:
-                self._embed = not svg
+                self._embed = True
                 try:
                     graph = _preview_graph(client, query, default_depth, initial)
                     if data_only:
                         self._send_json(200, graph)
                         return
-                    body = render_graph_svg(graph, graph["layout"]) if svg else _graph_fragment(graph)
+                    body = (render_graph_svg(graph, graph["layout"], explorer_url=explorer_url)
+                            if svg else _graph_fragment(graph))
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
                 except RuntimeError as exc:
@@ -381,6 +387,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--port", type=int, default=8000, help="local port (default: 8000)"
     )
+    parser.add_argument(
+        "--explorer-url", type=validate_explorer_url,
+        default=os.environ.get("WOSSIPY_EXPLORER_URL", DEFAULT_EXPLORER_URL),
+        help="Public explorer URL for SVG and embed links",
+    )
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
@@ -401,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         server = ThreadingHTTPServer(
             ("127.0.0.1", args.port),
-            _make_handler(client, page, args.max_depth, initial),
+            _make_handler(client, page, args.max_depth, initial, args.explorer_url),
         )
     except OSError as exc:
         parser.exit(1, f"wossipy error: could not start local server: {exc}\n")

@@ -5,15 +5,16 @@ from __future__ import annotations
 import json
 import math
 import re
-import subprocess
+from functools import lru_cache
+from importlib.resources import files
 from itertools import chain
-from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from xml.etree.ElementTree import Element, SubElement, tostring
 
-_WORKERS = BoundedSemaphore(2)
+DEFAULT_EXPLORER_URL = "https://mining.wossidia.de/"
+
 COLORS = (
     "#c9a24b", "#8a9a5b", "#b3563b", "#5c7a9e", "#a0678c", "#6ba3a0",
     "#c98a4b", "#7d7db0", "#9a5b5b", "#5b9a7d", "#b0a06b", "#6b8ac9",
@@ -30,30 +31,57 @@ def _label(value: object) -> str:
     return " ".join(clean.split())
 
 
+_FORCE_WORKERS = BoundedSemaphore(2)
+
+
 def _force_positions(nodes, links):
+    """Run the explorer's synchronous simulation in a request-local QuickJS context."""
     if not nodes:
         return {}
-    payload = {
+    payload = json.dumps({
         "nodes": [{"id": key, "degree": node["degree"]} for key, node in nodes.items()],
         "links": [{"source": a, "target": b} for a, b in links],
-    }
-    if not _WORKERS.acquire(timeout=2):
+    }, allow_nan=False, separators=(",", ":"))
+    # Cache only geometry, independent of focus, titles and other display data.
+    simulate = _cached_simulation if len(payload) <= 1_000_000 else _simulate
+    return dict(zip(nodes, simulate(payload), strict=True))
+
+
+def _simulate(payload: str) -> tuple[tuple[float, float], ...]:
+    try:
+        import quickjs
+    except ImportError as exc:
+        raise RuntimeError("Install quickjs-ng to render force SVGs.") from exc
+
+    if not _FORCE_WORKERS.acquire(timeout=2):
         raise RuntimeError("Force layout busy. Please retry.")
     try:
-        result = subprocess.run(
-            ["node", str(Path(__file__).with_name("force-svg.cjs"))],
-            input=json.dumps(payload).encode(), stdout=subprocess.PIPE,
-            timeout=30, check=True,
-        )
-        coordinates = json.loads(result.stdout)
-        return {key: (round(x, 3), round(y, 3))
-                for key, (x, y) in zip(nodes, coordinates, strict=True)}
-    except FileNotFoundError as exc:
-        raise RuntimeError("Force SVG requires Node.js on PATH. Install Node.js or request layout=radial.") from exc
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError) as exc:
-        raise RuntimeError("D3 force layout failed or timed out.") from exc
+        context = quickjs.Context()
+        context.set_memory_limit(128 * 1024 * 1024)
+        context.set_time_limit(30)
+        # D3 schedules a timer at construction. layout.js stops it immediately
+        # and advances the simulation manually, so no event loop is needed.
+        context.eval("""
+            function setTimeout() { return 1; }
+            function setInterval() { return 1; }
+            function clearTimeout() {}
+            function clearInterval() {}
+        """)
+        for name in ("d3-5.16.0.min.js", "layout.js"):
+            context.eval(files("wossipy").joinpath(name).read_text(encoding="utf-8"))
+        context.set("graph", context.parse_json(payload))
+        result = context.eval("""
+            forceLayout(d3, graph.nodes, graph.links);
+            JSON.stringify(graph.nodes.map(n => [n.x, n.y]));
+        """)
+        return tuple((round(x, 3), round(y, 3)) for x, y in json.loads(result))
+    except (quickjs.JSException, OSError, TypeError, ValueError, MemoryError) as exc:
+        raise RuntimeError("QuickJS could not compute the D3 force layout.") from exc
     finally:
-        _WORKERS.release()
+        _FORCE_WORKERS.release()
+
+
+_cached_simulation = lru_cache(maxsize=8)(_simulate)
 
 
 def _positions(nodes, links, pivots):
@@ -86,7 +114,18 @@ def _positions(nodes, links, pivots):
     return positions
 
 
-def render_graph_svg(graph: dict[str, Any], layout: str = "force") -> bytes:
+def validate_explorer_url(value: str) -> str:
+    url = urlsplit(value)
+    if (url.scheme not in {"http", "https"} or not url.hostname
+            or url.username is not None or "?" in value or "#" in value
+            or chr(92) in value or any(c.isspace() for c in value)):
+        raise ValueError("Expected an HTTP(S) explorer URL without credentials, query or fragment")
+    return value
+
+
+def render_graph_svg(
+    graph: dict[str, Any], layout: str = "force", *, explorer_url: str = DEFAULT_EXPLORER_URL,
+) -> bytes:
     if layout not in ("force", "radial"):
         raise ValueError("Expected layout=force or layout=radial")
     nodes = {node["id"]: node for node in graph["nodes"]}
@@ -101,7 +140,7 @@ def render_graph_svg(graph: dict[str, Any], layout: str = "force") -> bytes:
         params.append(("depth", graph["empty_depth"]))
     if focus is not None:
         params.append(("focus", focus))
-    href = "https://mining.wossidia.de/?" + urlencode(params)
+    href = validate_explorer_url(explorer_url) + "?" + urlencode(params)
 
     points = (_positions(nodes, links, pivots) if layout == "radial"
               else _force_positions(nodes, links))
@@ -117,6 +156,13 @@ def render_graph_svg(graph: dict[str, Any], layout: str = "force") -> bytes:
     svg = Element("svg", xmlns="http://www.w3.org/2000/svg",
                   viewBox=f"{left} {top} {width} {height}",
                   width="1200", height=str(round(1200 * height / width)))
+    svg.set("data-layout", layout)
+    svg.set("data-pivots", ",".join(map(str, pivots)))
+    svg.set("data-depths", ",".join(map(str, graph["depths"])))
+    if not pivots:
+        svg.set("data-empty-depth", str(graph["empty_depth"]))
+    if focus is not None:
+        svg.set("data-focus", _label(focus))
     SubElement(svg, "title").text = "WossiDiA · Open interactive graph"
     canvas = SubElement(svg, "a", href=href, target="_top")
     SubElement(canvas, "rect", x=str(left), y=str(top), width=str(width),
@@ -127,15 +173,15 @@ def render_graph_svg(graph: dict[str, Any], layout: str = "force") -> bytes:
     colors = {group: COLORS[i % len(COLORS)] for i, group in
               enumerate(sorted({node["group_label"] for node in nodes.values()}))}
     pivot_colors = {p: PIVOT_COLORS[i % len(PIVOT_COLORS)] for i, p in enumerate(pivots)}
-    paths = {}
+    # Keep incidence links distinct so the host can rebuild D3's link force.
     for source, target in links:
         x, y = points[source]
         u, v = points[target]
         faded = focus is not None and focus not in (source, target)
-        paths.setdefault(faded, []).append(f"M{x} {y}L{u} {v}")
-    for faded, segments in paths.items():
-        SubElement(canvas, "path", d="".join(segments), fill="none", stroke="#4a5266",
-                   opacity="0.025" if faded else "0.62", **{"stroke-width": "1.42"})
+        SubElement(canvas, "line", x1=str(x), y1=str(y), x2=str(u), y2=str(v),
+                   stroke="#4a5266", opacity="0.025" if faded else "0.62",
+                   **{"stroke-width": "1.42", "data-source": _label(source),
+                      "data-target": _label(target)})
 
     max_degree = max((n["degree"] for n in nodes.values()), default=0) or 1
     labels = []
@@ -146,6 +192,12 @@ def render_graph_svg(graph: dict[str, Any], layout: str = "force") -> bytes:
         size = 4 + 32 * math.sqrt(node["degree"] / max_degree)
         faded = focus is not None and not selected and key not in neighbors
         attrs = {
+            "data-node-id": _label(key),
+            "data-x": str(x),
+            "data-y": str(y),
+            "data-degree": str(node["degree"]),
+            "data-group": _label(node["group_label"]),
+            "data-shared": "1" if node["is_shared"] else "0",
             "fill": colors[node["group_label"]],
             "stroke": "#c9a24b" if selected else pivot_colors.get(
                 key, "#fff" if node["is_shared"] else BACKGROUND),

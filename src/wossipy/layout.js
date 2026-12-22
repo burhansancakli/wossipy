@@ -51,5 +51,3 @@ function radialLayout(nodes, links, pivots) {
   walk(pivots.map(id => byId.get(id)).filter(Boolean));
   for (const node of nodes) if (!seen.has(node)) walk([node]);
 }
-
-if (typeof module !== "undefined" && module.exports) module.exports = {forceLayout, radialLayout};

@@ -178,13 +178,27 @@ HTML downloads retain the layout, dragged positions and zoom. The SVG link
 preserves the layout, ordered pivots, individual depths and focus. Ring
 positions follow the pivots so changing focus only changes the highlight.
 
-For nonempty **force SVG** requests the Python service runs the bundled
-D3 5.16.0 layout with the `node` executable. Install Node.js on the server
-and ensure the service account has it on PATH. No npm install, browser or
-separate JS service is needed. Reinstall the updated Python package if
-running from a wheel. Up to two simulations run concurrently with a
-30-second timeout. A failed simulation returns a JSON error and HTTP 502.
-Radial SVG and the browser explorer work without server-side Node.js.
+For force SVGs, Python runs the bundled D3 5.16.0 and the explorer's
+layout code inside QuickJS-NG. Install the updated package in the service
+environment with `python -m pip install .` and restart the service. The
+Python distribution `quickjs-ng` provides the `quickjs` import. Node.js,
+npm and a browser on the server are unnecessary. Radial SVG uses Python.
+
+Both layouts return final coordinates. No host JavaScript is needed to
+display the SVG. The service caches the last eight small layout inputs
+and their coordinates per process, independently of focus and labels.
+This does not cache archive requests. At most two simulations run at once,
+each with a 128 MiB engine memory limit and a 30-second execution limit.
+A failed simulation reports an error instead of changing the layout.
+
+## Public explorer link
+
+SVG and embedded graph links default to `https://mining.wossidia.de/`.
+Set `WOSSIPY_EXPLORER_URL` or start the service with
+`python -m wossipy.server --explorer-url https://example.org/wossipy/`.
+The command-line option takes precedence. Python callers can pass
+`render_graph_svg(graph, explorer_url="https://example.org/wossipy/")`.
+This setting changes the click destination only.
 
 ## Share a standalone SVG preview
 
@@ -231,66 +245,79 @@ headers on the SVG response must permit the host, and sandbox restrictions
 must allow top navigation by user activation. Neither example needs a
 cross-origin JavaScript read.
 
-## Embed a graph on apps.wossidia.de
+## Optional interactive embedding on apps.wossidia.de
 
-`GET /?div-only=1&pivot=42&depth=2&pivot=43&depth=1&focus=43` returns one
-`<div class="wossipy-graph" data-wossipy="…"></div>` with escaped graph data.
-The response has no document wrapper, controls, or executable scripts. Each
-depth belongs to the pivot at the same position. A single depth applies to
-all pivots. Depths range from 1 to 3. Omit pivots and depth to use the
-server's startup graph. An unknown focus leaves the graph unselected.
+For a clickable preview, use the SVG URL with `object` as shown above.
+For additional zoom and drag support, the host can provide D3 **5.16.0**
+and import the separate module below. It reuses the SVG coordinates.
 
-For example, expose WossiPy under `/wossipy/` through an HTTPS Apache virtual
-host with `mod_proxy` and `mod_proxy_http`. Keep both trailing slashes, preserve
-the query string, and place these rules before a catch-all proxy rule.
+### One-time integration
 
-```apache
-ProxyPass        /wossipy/ http://127.0.0.1:8000/
-ProxyPassReverse /wossipy/ http://127.0.0.1:8000/
-```
-
-This mapping exposes the whole service. Apply the site's access policy at
-the proxy. For an embed-only deployment, limit public access to GET on
-`/wossipy/embed.js` and `/wossipy/` with `div-only=1`. The embed uses no POST
-routes. The full explorer still uses root-relative `/api/subgraph` and
-`/api/screenshot` and requires separate routing if served under a prefix.
-
-On the host page, replace the example IDs and adjust the module URL to the
-public proxy path. Use a dedicated empty container. Include the D3 script
-only if the page has no global D3. If the page uses another version, pass a
-separately bundled D3 5.16.0 instance instead of replacing the existing one.
+Use a dedicated container and load the module from the public WossiPy
+service. This example assumes the host already provides `window.d3`.
+Pass a locally imported D3 instance as the third argument if needed.
 
 ```html
 <div id="graph-slot"></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/5.16.0/d3.min.js"></script>
 <script type="module">
-  import {mountGraph} from "/wossipy/embed.js";
+  import {mountGraph} from "https://mining.wossidia.de/embed.js";
 
   const slot = document.getElementById("graph-slot");
-  try {
-    await mountGraph(slot, "pivot=42&depth=2&pivot=43&depth=1&focus=43", window.d3);
-  } catch (error) {
-    slot.textContent = "Could not load the graph.";
-    console.error(error);
+  async function showGraph(graphUrl) {
+    try {
+      await mountGraph(slot, graphUrl, window.d3);
+    } catch (error) {
+      slot.textContent = "Could not load the graph.";
+      console.error(error);
+    }
   }
+
+  await showGraph("https://mining.wossidia.de/?svg-only=1&pivot=180011349&depth=1&pivot=180002462&depth=1&layout=force&focus=180011349");
 </script>
 ```
 
-The loader fetches the fragment once relative to its own module URL and
-draws a responsive SVG inside a shadow root. Click nodes to highlight their
-neighbors, drag nodes or the background, and scroll to zoom. Interactions
-stay local to the graph. If the fragment is already in the DOM, import
-`initGraph` from the same module and call
-`initGraph(document.querySelector(".wossipy-graph"), window.d3)` instead.
-Inserting the fragment alone does not initialize it.
+For subsequent graphs, supply only the graph URL to `showGraph` in the
+same module. A query string with or without a leading `?` also works.
+Each repeated `depth` belongs to the corresponding `pivot`, in order.
+A single depth applies to all pivots. Use depths 1–3. The default layout
+is `force`. Use `layout=radial` for rings. An unknown focus is ignored.
 
-For a separate WossiPy origin, import the module using its absolute HTTPS
-URL. Only the module and fragment allow cross-origin reads from
-`https://apps.wossidia.de`. The fetch omits credentials. CORS does not
-provide authentication. The host needs ES modules, Shadow DOM, and a CSP
-that allows the module, D3 and the fragment request. Move inline code into
-an approved module or use the site's nonce if required.
+The loader reads only `pivot`, `depth`, `layout` and `focus`. It makes one
+credential-free GET to `./?svg-only=1` relative to the imported module,
+rejecting redirects. A supplied URL cannot change the data endpoint.
+The module parses the response as SVG, reads the marked nodes and links
+and redraws them with D3 in a shadow root without panels or search.
+No response markup is inserted into the host document. The SVG carries
+`data-layout`, ordered `data-pivots` and `data-depths`, and optional
+`data-focus`. Every node shape has a `data-node-id` and every line has
+`data-source` and `data-target`, including the links to hyperedge nodes. Clicking the preview
+opens the full explorer at `https://mining.wossidia.de/` in the top window
+with the same graph selection. Dragging and zooming remain local.
 
+### Apache and browser requirements
+
+Serve the module and SVG directory from the same public WossiPy origin.
+For example, on a dedicated mining virtual host with Apache `mod_proxy`
+and `mod_proxy_http`, preserve the query string and MIME types.
+
+```apache
+ProxyPass        / http://127.0.0.1:8000/
+ProxyPassReverse / http://127.0.0.1:8000/
+```
+
+For a prefix such as `/wossipy/`, replace the public slash in both
+mappings with the prefix and import `/wossipy/embed.js`. The SVG is then
+requested from `/wossipy/?svg-only=1`. Keep the trailing slashes. Serve
+the Python module response because it combines the shared layout code
+and loader. The example exposes the whole service. Apply the site's
+access controls at the proxy. The configured explorer also needs its API routes.
+
+Cross-origin reads are allowed only from `https://apps.wossidia.de` for
+the module, SVG and legacy JSON and DIV endpoints. The host CSP must
+allow the module in `script-src` and the SVG fetch in `connect-src`.
+Use the host's nonce or put the example in an approved module if required.
+Legacy `?div-only=1` fragments still work with `initGraph(element, d3)`.
+The browser loader does not request `graph.json`.
 
 ## Development
 

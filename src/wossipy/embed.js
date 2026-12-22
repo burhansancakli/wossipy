@@ -1,5 +1,5 @@
 // The Python route serves layout.js and this file as one ES module.
-const explorerRoot = "https://mining.wossidia.de/";
+// explorerRoot is supplied by the Python server.
 const palette = [
   "#c9a24b", "#8a9a5b", "#b3563b", "#5c7a9e", "#a0678c", "#6ba3a0",
   "#c98a4b", "#7d7db0", "#9a5b5b", "#5b9a7d", "#b0a06b", "#6b8ac9",
@@ -10,7 +10,8 @@ const pivotColors = ["#ffd166", "#5eead4", "#f472b6", "#fb923c", "#a78bfa",
 
 function dataUrl(input) {
   // Input controls graph parameters only, never the destination or resource.
-  const url = new URL("./graph.json", import.meta.url);
+  const url = new URL("./", import.meta.url);
+  url.searchParams.set("svg-only", "1");
   const params = input instanceof URL || (typeof input === "string" && /^https?:/i.test(input.trim()))
     ? new URL(input).searchParams : new URLSearchParams(input);
   for (const [key, value] of params) {
@@ -27,12 +28,43 @@ export async function mountGraph(container, input, d3 = globalThis.d3) {
   requireD3(d3);
   const response = await fetch(dataUrl(input), {credentials: "omit", redirect: "error"});
   if (!response.ok) throw new Error(`WossiPy HTTP ${response.status}`);
-  const data = await response.json();
+  const doc = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
+  const data = readGraph(doc.documentElement);
   const graph = document.createElement("div");
   graph.className = "wossipy-graph";
   drawGraph(graph, data, d3);
   container.replaceChildren(graph);
   return graph;
+}
+
+// Read only graph fields. Never import foreign markup, event handlers or links.
+function readGraph(svg) {
+  if (svg.localName !== "svg" || svg.namespaceURI !== "http://www.w3.org/2000/svg") {
+    throw new Error("Invalid WossiPy SVG");
+  }
+  const pivots = svg.getAttribute("data-pivots")?.split(",").filter(Boolean) || [];
+  const depths = svg.getAttribute("data-depths")?.split(",").filter(Boolean).map(Number) || [];
+  const layout = svg.getAttribute("data-layout");
+  if (pivots.length !== depths.length || !["force", "radial"].includes(layout)) {
+    throw new Error("Missing WossiPy graph attributes");
+  }
+  // Keep all identifiers as strings, including numeric IDs and edge:… IDs.
+  const nodes = Array.from(svg.querySelectorAll("[data-node-id]"), mark => ({
+    id: mark.getAttribute("data-node-id"),
+    x: parseFloat(mark.getAttribute("data-x")),
+    y: parseFloat(mark.getAttribute("data-y")),
+    label: mark.querySelector("title")?.textContent || "",
+    degree: Number(mark.getAttribute("data-degree")),
+    group_label: mark.getAttribute("data-group"),
+    is_shared: mark.getAttribute("data-shared") === "1",
+    is_relationship: mark.localName === "polygon"
+  }));
+  const links = Array.from(svg.querySelectorAll("line[data-source][data-target]"), line => ({
+    source: line.getAttribute("data-source"),
+    target: line.getAttribute("data-target")
+  }));
+  return {nodes, links, pivots, depths, layout, focus: svg.getAttribute("data-focus"),
+          empty_depth: svg.getAttribute("data-empty-depth")};
 }
 
 // Retain support for fragments already inserted by the host.
@@ -45,7 +77,14 @@ export function initGraph(graph, d3 = globalThis.d3) {
 
 function drawGraph(graph, data, d3) {
   const {nodes, links, pivots, depths, focus, layout = "force"} = data;
-  if (layout === "force") forceLayout(d3, nodes, links);
+  if (nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y))) {
+    // The SVG already carries the final coordinates. Legacy DIVs need layout.
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    for (const link of links) {
+      link.source = byId.get(link.source);
+      link.target = byId.get(link.target);
+    }
+  } else if (layout === "force") forceLayout(d3, nodes, links);
   else if (layout === "radial") radialLayout(nodes, links, pivots);
   else throw new Error("Unsupported WossiPy layout");
 

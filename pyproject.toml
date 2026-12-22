@@ -10,10 +10,11 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "networkx>=3.2",
+    "quickjs-ng>=0.18.0.2,<0.19",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-wossipy = ["explorer.html", "embed.js", "layout.js", "force-svg.cjs", "d3-5.16.0.min.js", "D3-LICENSE.txt"]
+wossipy = ["explorer.html", "embed.js", "layout.js", "d3-5.16.0.min.js", "D3-LICENSE.txt"]

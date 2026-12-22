@@ -541,8 +541,6 @@ function radialLayout(nodes, links, pivots) {
   for (const node of nodes) if (!seen.has(node)) walk([node]);
 }
 
-if (typeof module !== "undefined" && module.exports) module.exports = {forceLayout, radialLayout};
-
 
 const layoutSelect = document.getElementById("layout-select");
 function urlLayout(){
